@@ -41,6 +41,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_DESKTOP, false)
         set(value) = sp.edit().putBoolean(KEY_DESKTOP, value).apply()
 
+    var torEnabled: Boolean
+        get() = sp.getBoolean(KEY_TOR, false)
+        set(value) = sp.edit().putBoolean(KEY_TOR, value).apply()
+
     // ---------- home shortcuts ----------
 
     fun getShortcuts(): MutableList<Shortcut> {
@@ -137,6 +141,7 @@ class Prefs(context: Context) {
         private const val KEY_SHORTCUTS = "home_shortcuts"
         private const val KEY_BLOCK_POPUPS = "block_popups"
         private const val KEY_DESKTOP = "desktop_mode"
+        private const val KEY_TOR = "tor_enabled"
     }
 }
 

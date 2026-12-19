@@ -44,6 +44,8 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -105,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         lastDesktopMode = prefs.desktopMode
         applyBarPosition()
         applyAccent()
+        applyTorProxy()
 
         val startUrl = intent?.dataString
         when {
@@ -228,6 +231,24 @@ class MainActivity : AppCompatActivity() {
         } else {
             browserContainer.addView(bottomBar, 0)
             browserContainer.addView(progressBar, 1)
+        }
+    }
+
+    /** Route all WebView traffic through Orbot's local SOCKS proxy, or clear it. */
+    private fun applyTorProxy() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+        val executor = java.util.concurrent.Executor { command -> command.run() }
+        try {
+            if (prefs.torEnabled) {
+                val config = ProxyConfig.Builder()
+                    .addProxyRule("socks://127.0.0.1:9050")
+                    .build()
+                ProxyController.getInstance().setProxyOverride(config, executor) {}
+            } else {
+                ProxyController.getInstance().clearProxyOverride(executor) {}
+            }
+        } catch (_: Exception) {
+            // Proxy support can be missing on some OEM WebView builds; fail quietly.
         }
     }
 
@@ -1119,6 +1140,7 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
         syncPrefsOnResume()
         applyBarPosition()
         applyAccent()
+        applyTorProxy()
         currentWebView()?.onResume()
     }
 

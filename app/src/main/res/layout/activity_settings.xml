@@ -94,6 +94,18 @@
                 <TextView style="@style/SettingsRowValue" android:text="Nuke" />
             </LinearLayout>
 
+            <TextView style="@style/SettingsSection" android:text="Network" />
+
+            <LinearLayout android:id="@+id/rowVpn" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="VPN (WireGuard config)" />
+                <TextView android:id="@+id/valueVpn" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowTor" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Route through Tor (Orbot)" />
+                <TextView android:id="@+id/valueTor" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
             <TextView style="@style/SettingsSection" android:text="Browsing" />
 
             <LinearLayout android:id="@+id/rowDesktop" style="@style/SettingsRow">

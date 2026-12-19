@@ -24,6 +24,14 @@ class SettingsActivity : AppCompatActivity() {
         if (uri != null) saveBackground(uri)
     }
 
+    private val pickVpnConfig = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) importVpnConfig(uri)
+    }
+
+    private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) startVpn() else toast("VPN permission denied")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
@@ -40,6 +48,8 @@ class SettingsActivity : AppCompatActivity() {
         onRow(R.id.rowShield) { prefs.shieldEnabled = !prefs.shieldEnabled; refresh() }
         onRow(R.id.rowPopups) { prefs.blockPopups = !prefs.blockPopups; refresh() }
         onRow(R.id.rowClearData) { confirmClearData() }
+        onRow(R.id.rowVpn) { showVpnDialog() }
+        onRow(R.id.rowTor) { toggleTor() }
         onRow(R.id.rowDesktop) { prefs.desktopMode = !prefs.desktopMode; refresh() }
         onRow(R.id.rowBookmarks) { BrowserDialogs.showBookmarks(this, prefs) { openUrl(it) } }
         onRow(R.id.rowHistory) { BrowserDialogs.showHistory(this, prefs) { openUrl(it) } }
@@ -65,10 +75,16 @@ class SettingsActivity : AppCompatActivity() {
         setValue(R.id.valueShield, onOff(prefs.shieldEnabled))
         setValue(R.id.valuePopups, onOff(prefs.blockPopups))
         setValue(R.id.valueDesktop, onOff(prefs.desktopMode))
-        setValue(R.id.valueVersion, "1.1.0")
+        setValue(R.id.valueVpn, vpnStatusText())
+        setValue(R.id.valueTor, onOff(prefs.torEnabled))
+        setValue(R.id.valueVersion, "1.2.0")
     }
 
     private fun onOff(value: Boolean) = if (value) "ON" else "OFF"
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
 
     private fun openUrl(url: String) {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -237,6 +253,133 @@ class SettingsActivity : AppCompatActivity() {
                 dialog.dismiss()
             }
             .show()
+    }
+
+    // ---------- Network ----------
+
+    private fun vpnStatusText(): String = when {
+        !VpnManager.hasConfig(this) -> "No config"
+        VpnManager.isUp() -> "Connected"
+        else -> "Ready"
+    }
+
+    private fun showVpnDialog() {
+        val hasConfig = VpnManager.hasConfig(this)
+        val up = VpnManager.isUp()
+        val labels = buildList {
+            add("Import WireGuard .conf file")
+            if (hasConfig) {
+                add(if (up) "Disconnect" else "Connect")
+                add("Show config info")
+                add("Remove config")
+            }
+            add("What is this?")
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("VPN")
+            .setItems(labels) { _, which ->
+                val choice = labels[which]
+                when {
+                    choice.startsWith("Import") -> pickVpnConfig.launch(arrayOf("*/*"))
+                    choice == "Connect" -> requestVpnConsent()
+                    choice == "Disconnect" -> VpnManager.disconnect { ok, msg ->
+                        runOnUiThread {
+                            toast(msg)
+                            refresh()
+                        }
+                    }
+                    choice == "Show config info" -> AlertDialog.Builder(this)
+                        .setTitle("WireGuard config")
+                        .setMessage(VpnManager.configPreview(this))
+                        .setPositiveButton("OK", null)
+                        .show()
+                    choice == "Remove config" -> {
+                        if (VpnManager.isUp()) {
+                            VpnManager.disconnect { _, _ ->
+                                runOnUiThread {
+                                    VpnManager.deleteConfig(this)
+                                    refresh()
+                                    toast("Config removed")
+                                }
+                            }
+                        } else {
+                            VpnManager.deleteConfig(this)
+                            refresh()
+                            toast("Config removed")
+                        }
+                    }
+                    else -> AlertDialog.Builder(this)
+                        .setTitle("VPN")
+                        .setMessage(
+                            "Null has no VPN servers of its own. This screen runs a standard " +
+                                "WireGuard tunnel from a config file you import once.\n\n" +
+                                "Free, honest option: Proton VPN's free plan (unlimited, no ads, " +
+                                "no logs) explicitly allows third-party WireGuard clients.\n\n" +
+                                "1. Create a free account at account.protonvpn.com\n" +
+                                "2. Downloads → WireGuard configuration → Create\n" +
+                                "3. Import the .conf file here\n\n" +
+                                "Your keys stay on this device. Nothing is sent to Null."
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun requestVpnConsent() {
+        val intent = VpnManager.consentIntent(this)
+        if (intent != null) vpnConsent.launch(intent) else startVpn()
+    }
+
+    private fun startVpn() {
+        VpnManager.connect(this) { ok, msg ->
+            runOnUiThread {
+                toast(msg)
+                refresh()
+            }
+        }
+    }
+
+    private fun importVpnConfig(uri: Uri) {
+        val error = VpnManager.importConfig(this, uri)
+        if (error == null) {
+            toast("Config imported")
+            refresh()
+        } else {
+            toast(error)
+        }
+    }
+
+    private fun toggleTor() {
+        if (prefs.torEnabled) {
+            prefs.torEnabled = false
+            refresh()
+            toast("Tor routing off")
+            return
+        }
+        val installed = try {
+            packageManager.getPackageInfo("org.torproject.android", 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!installed) {
+            AlertDialog.Builder(this)
+                .setTitle("Orbot required")
+                .setMessage(
+                    "Tor routing uses Orbot, the free open-source Tor app. Install it from " +
+                        "F-Droid or the Play Store, start it, then enable this again.\n\n" +
+                        "Tor is slower than a normal connection but needs no account and no server."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        prefs.torEnabled = true
+        refresh()
+        toast("Tor routing on — make sure Orbot is running")
     }
 
     // ---------- Data ----------
