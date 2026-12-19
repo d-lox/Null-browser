@@ -259,13 +259,13 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun vpnStatusText(): String = when {
         !VpnManager.hasConfig(this) -> "No config"
-        VpnManager.isUp() -> "Connected"
+        VpnManager.isUp(this) -> "Connected"
         else -> "Ready"
     }
 
     private fun showVpnDialog() {
         val hasConfig = VpnManager.hasConfig(this)
-        val up = VpnManager.isUp()
+        val up = VpnManager.isUp(this)
         val labels = buildList {
             add("Import WireGuard .conf file")
             if (hasConfig) {
@@ -283,7 +283,7 @@ class SettingsActivity : AppCompatActivity() {
                 when {
                     choice.startsWith("Import") -> pickVpnConfig.launch(arrayOf("*/*"))
                     choice == "Connect" -> requestVpnConsent()
-                    choice == "Disconnect" -> VpnManager.disconnect { ok, msg ->
+                    choice == "Disconnect" -> VpnManager.disconnect(this) { ok, msg ->
                         runOnUiThread {
                             toast(msg)
                             refresh()
@@ -295,8 +295,8 @@ class SettingsActivity : AppCompatActivity() {
                         .setPositiveButton("OK", null)
                         .show()
                     choice == "Remove config" -> {
-                        if (VpnManager.isUp()) {
-                            VpnManager.disconnect { _, _ ->
+                        if (VpnManager.isUp(this)) {
+                            VpnManager.disconnect(this) { _, _ ->
                                 runOnUiThread {
                                     VpnManager.deleteConfig(this)
                                     refresh()

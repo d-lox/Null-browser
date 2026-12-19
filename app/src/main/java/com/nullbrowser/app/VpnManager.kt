@@ -80,11 +80,19 @@ object VpnManager {
     /** Non-null when the user still has to approve the system VPN prompt. */
     fun consentIntent(context: Context): Intent? = VpnService.prepare(context)
 
-    fun isUp(): Boolean {
-        val b = backend ?: return false
-        val t = tunnel ?: return false
+    fun isUp(context: Context): Boolean {
+        val b = backend
+        val t = tunnel
+        if (b != null && t != null) {
+            try {
+                return b.getState(t) == Tunnel.State.UP
+            } catch (_: Exception) {
+                // Fall through to the service check below.
+            }
+        }
+        // The tunnel survives app restarts via its VpnService, so ask the backend.
         return try {
-            b.getState(t) == Tunnel.State.UP
+            GoBackend(context.applicationContext).getRunningTunnelNames().contains(TUNNEL_NAME)
         } catch (_: Exception) {
             false
         }
@@ -114,14 +122,16 @@ object VpnManager {
         }.start()
     }
 
-    fun disconnect(callback: (Boolean, String) -> Unit) {
+    fun disconnect(context: Context, callback: (Boolean, String) -> Unit) {
+        val appContext = context.applicationContext
         Thread {
             try {
-                val b = backend
-                val t = tunnel
-                if (b != null && t != null) {
-                    b.setState(t, Tunnel.State.DOWN, null)
+                val b = backend ?: GoBackend(appContext)
+                val t = tunnel ?: object : Tunnel {
+                    override fun getName(): String = TUNNEL_NAME
+                    override fun onStateChange(newState: Tunnel.State) {}
                 }
+                b.setState(t, Tunnel.State.DOWN, null)
                 callback(true, "VPN disconnected")
             } catch (e: Exception) {
                 callback(false, "Disconnect failed: ${e.message ?: "unknown error"}")
