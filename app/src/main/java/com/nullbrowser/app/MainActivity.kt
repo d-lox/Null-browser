@@ -100,7 +100,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val url = intent.dataString
-        if (!url.isNullOrNull()) {
+        if (!url.isNullOrBlank()) {
             loadUrlInActiveTab(url)
         }
     }
@@ -316,7 +316,7 @@ class MainActivity : AppCompatActivity() {
                 tab.url = url ?: tab.url
                 if (tab === currentTab()) {
                     if (!urlInput.hasFocus()) {
-                        urlInput.setText(if (url == Prefs.HOME_URL || url == "about:blank") "" else url)
+                        urlInput.setText(if (isInternalUrl(url)) "" else url)
                     }
                     progressBar.visibility = View.VISIBLE
                     updateSecurityIcon(url)
@@ -327,7 +327,7 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 val tab = findTabForWebView(view) ?: return
                 tab.url = url ?: tab.url
-                tab.title = view.title?.takeIf { it.isNotNull() } ?: url ?: "New Tab"
+                tab.title = view.title?.takeIf { it.isNotBlank() } ?: url ?: "New Tab"
                 if (tab === currentTab()) {
                     progressBar.visibility = View.GONE
                     swipeRefresh.isRefreshing = false
@@ -347,7 +347,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 // Save history (skip internal pages and secret tabs)
                 val finalUrl = url ?: return
-                if (!tab.isSecret && (finalUrl.startsWith("http://") || finalUrl.startsWith("https://"))) {
+                if (!tab.isSecret && !isInternalUrl(finalUrl) && (finalUrl.startsWith("http://") || finalUrl.startsWith("https://"))) {
                     prefs.addHistory(HistoryEntry(tab.title, finalUrl, System.currentTimeMillis()))
                     prefs.lastUrl = finalUrl
                 }
@@ -392,7 +392,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 val tab = findTabForWebView(view) ?: return
-                tab.title = title?.takeIf { it.isNotNull() } ?: tab.title
+                tab.title = title?.takeIf { it.isNotBlank() } ?: tab.title
             }
 
             override fun onShowFileChooser(
@@ -453,6 +453,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun findTabForWebView(view: WebView): Tab? = tabs.find { it.webView === view }
+
+    private fun isInternalUrl(url: String?): Boolean {
+        if (url == null) return true
+        return url == Prefs.HOME_URL || url == "about:blank" || url.startsWith("https://blank.local")
+    }
 
     private fun buildUserAgent(existing: String): String {
         // Remove the "wv" token marker lightly by keeping default UA but trimming "Version/x.x" oddities isn't necessary.
@@ -518,7 +523,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadUrlInTab(tab: Tab, url: String) {
-        if (url == Prefs.HOME_URL || url == "about:blank" || url.isNull()) {
+        if (url == Prefs.HOME_URL || url == "about:blank" || url.isBlank()) {
             tab.url = Prefs.HOME_URL
             tab.title = "New Tab"
             tab.webView.loadDataWithBaseURL(
@@ -568,7 +573,7 @@ class MainActivity : AppCompatActivity() {
             val filename = URLUtil.guessFileName(url, contentDisposition, mimeType)
             val cookies = CookieManager.getInstance().getCookie(url)
             request.addRequestHeader("User-Agent", userAgent)
-            if (!cookies.isNullOrNull()) request.addRequestHeader("Cookie", cookies)
+            if (!cookies.isNullOrBlank()) request.addRequestHeader("Cookie", cookies)
             request.setMimeType(mimeType ?: guessMimeType(filename))
             request.setTitle(filename)
             request.setDescription("Downloading in Null")

@@ -11,6 +11,14 @@ jobs:
     name: Build APK
     runs-on: ubuntu-latest
 
+    # Secrets can't be referenced directly in step `if:` conditions,
+    # so expose them via env and test env values instead.
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,12 +38,10 @@ jobs:
           gradle-version: 8.7
 
       - name: Decode release keystore (optional)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        if: env.KEYSTORE_B64 != ''
         run: |
           mkdir -p app/keystore
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/keystore/null-release.jks
+          echo "$KEYSTORE_B64" | base64 -d > app/keystore/null-release.jks
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
@@ -48,16 +54,13 @@ jobs:
           if-no-files-found: error
 
       - name: Build signed release APK
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: env.KEYSTORE_B64 != ''
         env:
           KEYSTORE_PATH: keystore/null-release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
       - name: Upload release APK
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: env.KEYSTORE_B64 != ''
         uses: actions/upload-artifact@v4
         with:
           name: null-browser-release-apk

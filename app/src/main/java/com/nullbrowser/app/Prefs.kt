@@ -19,8 +19,8 @@ class Prefs(context: Context) {
 
     fun getBookmarks(): MutableList<Bookmark> {
         val raw = sp.getString(KEY_BOOKMARKS, "") ?: ""
-        if (raw.isNull()) return mutableListOf()
-        return raw.lines().filter { it.isNotNull() }.mapNotNull { line ->
+        if (raw.isBlank()) return mutableListOf()
+        return raw.lines().filter { it.isNotBlank() }.mapNotNull { line ->
             val parts = line.split("\t", limit = 2)
             if (parts.size == 2) Bookmark(parts[0], parts[1]) else null
         }.toMutableList()
@@ -46,8 +46,8 @@ class Prefs(context: Context) {
 
     fun getHistory(): MutableList<HistoryEntry> {
         val raw = sp.getString(KEY_HISTORY, "") ?: ""
-        if (raw.isNull()) return mutableListOf()
-        return raw.lines().filter { it.isNotNull() }.mapNotNull { line ->
+        if (raw.isBlank()) return mutableListOf()
+        return raw.lines().filter { it.isNotBlank() }.mapNotNull { line ->
             val parts = line.split("\t", limit = 3)
             if (parts.size == 3) HistoryEntry(parts[0], parts[1], parts[2].toLongOrNull() ?: 0L)
             else null
