@@ -1,0 +1,17 @@
+<resources>
+    <color name="bg_dark">#121212</color>
+    <color name="bg_dark_elevated">#1E1E1E</color>
+    <color name="bg_light">#F5F5F5</color>
+    <color name="bg_light_elevated">#FFFFFF</color>
+    <color name="text_primary_dark">#F2F2F2</color>
+    <color name="text_secondary_dark">#A8A8A8</color>
+    <color name="text_primary_light">#1A1A1A</color>
+    <color name="text_secondary_light">#666666</color>
+    <color name="accent">#7CB342</color>
+    <color name="accent_dim">#4A6A28</color>
+    <color name="danger">#E57373</color>
+    <color name="progress">#7CB342</color>
+    <color name="shield_on">#7CB342</color>
+    <color name="shield_off">#888888</color>
+    <color name="ic_launcher_background">#121212</color>
+</resources>
