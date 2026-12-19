@@ -1,13 +1,31 @@
 package com.nullbrowser.app
 
 object NewTabPage {
-    fun html(isDark: Boolean): String {
-        val bg = if (isDark) "#121212" else "#F5F5F5"
-        val fg = if (isDark) "#F2F2F2" else "#1A1A1A"
-        val sub = if (isDark) "#A8A8A8" else "#666666"
-        val card = if (isDark) "#1E1E1E" else "#FFFFFF"
-        val border = if (isDark) "#2E2E2E" else "#DDDDDD"
-        val accent = "#7CB342"
+    fun html(
+        isDark: Boolean,
+        accentHex: String,
+        shortcuts: List<Shortcut>,
+        backgroundDataUri: String?
+    ): String {
+        val hasBg = !backgroundDataUri.isNullOrBlank()
+        val bodyBackground = if (hasBg) {
+            "background: linear-gradient(rgba(0,0,0,0.50), rgba(0,0,0,0.72)), url('$backgroundDataUri') center / cover no-repeat fixed;"
+        } else {
+            "background: ${if (isDark) "#121212" else "#F5F5F5"};"
+        }
+        val fg = if (hasBg || isDark) "#F2F2F2" else "#1A1A1A"
+        val sub = if (hasBg) "#D8D8D8" else if (isDark) "#A8A8A8" else "#666666"
+        val card = if (hasBg) "rgba(28,28,28,0.72)" else if (isDark) "#1E1E1E" else "#FFFFFF"
+        val border = if (hasBg) "rgba(255,255,255,0.16)" else if (isDark) "#2E2E2E" else "#DDDDDD"
+        val accent = accentHex
+
+        val shortcutHtml = shortcuts.joinToString("\n") { sc ->
+            val initial = sc.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "•"
+            """    <a class="shortcut" href="${escape(sc.url)}">
+      <div class="icon">${escape(initial)}</div><div class="label">${escape(sc.title)}</div>
+    </a>"""
+        }
+
         return """
 <!DOCTYPE html>
 <html>
@@ -18,25 +36,24 @@ object NewTabPage {
 <style>
   :root { color-scheme: ${if (isDark) "dark" else "light"}; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { min-height: 100%; }
   body {
     margin: 0; padding: 28px 20px 40px;
     font-family: -apple-system, Roboto, 'Segoe UI', sans-serif;
-    background: $bg; color: $fg;
+    $bodyBackground color: $fg;
     min-height: 100vh;
     display: flex; flex-direction: column; align-items: center;
   }
   .brand {
     margin-top: 10vh;
-    font-size: 36px; font-weight: 300; letter-spacing: 4px;
+    font-size: 36px; font-weight: 300; letter-spacing: 6px;
     color: $fg;
   }
   .brand span { color: $accent; }
   .tag {
     margin-top: 8px; font-size: 13px; color: $sub; letter-spacing: 1px;
   }
-  .search-wrap {
-    margin-top: 36px; width: 100%; max-width: 560px;
-  }
+  .search-wrap { margin-top: 36px; width: 100%; max-width: 560px; }
   .search-wrap form { width: 100%; }
   .search-input {
     width: 100%; padding: 14px 18px;
@@ -64,7 +81,11 @@ object NewTabPage {
     font-size: 18px; margin-bottom: 8px; color: $accent;
     font-weight: 600;
   }
-  .label { color: $sub; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
+  .label {
+    color: $sub; text-align: center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    width: 100%;
+  }
   .footer {
     margin-top: auto; padding-top: 40px;
     font-size: 11px; color: $sub; text-align: center;
@@ -76,36 +97,13 @@ object NewTabPage {
   <div class="tag">quiet, clean browsing</div>
 
   <div class="search-wrap">
-    <form action="https://duckduckgo.com/" method="GET">
-      <input class="search-input" type="text" name="q" placeholder="Search privately..." autocomplete="off" />
+    <form action="https://null.search/" method="GET">
+      <input class="search-input" type="text" name="q" placeholder="Search the web..." autocomplete="off" />
     </form>
   </div>
 
   <div class="shortcuts">
-    <a class="shortcut" href="https://duckduckgo.com/">
-      <div class="icon">D</div><div class="label">DuckDuckGo</div>
-    </a>
-    <a class="shortcut" href="https://en.wikipedia.org/">
-      <div class="icon">W</div><div class="label">Wikipedia</div>
-    </a>
-    <a class="shortcut" href="https://news.ycombinator.com/">
-      <div class="icon">H</div><div class="label">Hacker News</div>
-    </a>
-    <a class="shortcut" href="https://github.com/">
-      <div class="icon">G</div><div class="label">GitHub</div>
-    </a>
-    <a class="shortcut" href="https://www.reddit.com/">
-      <div class="icon">R</div><div class="label">Reddit</div>
-    </a>
-    <a class="shortcut" href="https://www.youtube.com/">
-      <div class="icon">Y</div><div class="label">YouTube</div>
-    </a>
-    <a class="shortcut" href="https://mail.proton.me/">
-      <div class="icon">P</div><div class="label">Proton Mail</div>
-    </a>
-    <a class="shortcut" href="https://developer.mozilla.org/">
-      <div class="icon">M</div><div class="label">MDN</div>
-    </a>
+$shortcutHtml
   </div>
 
   <div class="footer">No feed. No tracking. Just the web.</div>
@@ -113,4 +111,11 @@ object NewTabPage {
 </html>
 """.trimIndent()
     }
+
+    private fun escape(s: String): String = s
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;")
 }

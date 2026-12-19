@@ -5,17 +5,21 @@ import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Message
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -42,14 +46,16 @@ import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.io.ByteArrayInputStream
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var blocker: Blocker
 
-    private lateinit var rootContainer: FrameLayout
+    private lateinit var browserContainer: LinearLayout
     private lateinit var webViewContainer: FrameLayout
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var progressBar: ProgressBar
@@ -62,18 +68,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnMenu: ImageButton
     private lateinit var btnGo: ImageButton
     private lateinit var btnTabs: TextView
+    private lateinit var tabsButton: FrameLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var fullscreenContainer: FrameLayout
 
     private val tabs = mutableListOf<Tab>()
     private var activeTabIndex = -1
+    private var lastForceDark = false
+    private var lastDesktopMode = false
 
     // File upload
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooserLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val callback = filePathCallback ?: return@registerForActivityResult
-        val data = result.data
-        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         callback.onReceiveValue(uris)
         filePathCallback = null
     }
@@ -93,12 +101,25 @@ class MainActivity : AppCompatActivity() {
         setupUi()
         setupBackHandler()
 
-        val startUrl = intent?.dataString ?: Prefs.HOME_URL
-        openNewTab(startUrl)
+        lastForceDark = prefs.forceDark
+        lastDesktopMode = prefs.desktopMode
+        applyBarPosition()
+        applyAccent()
+
+        val startUrl = intent?.dataString
+        when {
+            startUrl != null -> openNewTab(startUrl)
+            intent?.getBooleanExtra(EXTRA_NUKE, false) == true -> nukeEverything()
+            else -> openNewTab(Prefs.HOME_URL)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_NUKE, false)) {
+            nukeEverything()
+            return
+        }
         val url = intent.dataString
         if (!url.isNullOrBlank()) {
             loadUrlInActiveTab(url)
@@ -106,7 +127,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
-        rootContainer = findViewById(R.id.rootContainer)
+        browserContainer = findViewById(R.id.browserContainer)
         webViewContainer = findViewById(R.id.webViewContainer)
         swipeRefresh = findViewById(R.id.swipeRefresh)
         progressBar = findViewById(R.id.progressBar)
@@ -119,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         btnMenu = findViewById(R.id.btnMenu)
         btnGo = findViewById(R.id.btnGo)
         btnTabs = findViewById(R.id.btnTabs)
+        tabsButton = findViewById(R.id.tabsButton)
         bottomBar = findViewById(R.id.bottomBar)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
     }
@@ -130,7 +152,6 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh.setProgressBackgroundColorSchemeColor(
             ContextCompat.getColor(this, R.color.bg_dark_elevated)
         )
-        swipeRefresh.setColorSchemeColors(ContextCompat.getColor(this, R.color.accent))
         swipeRefresh.setOnChildScrollUpCallback { _, _ ->
             currentWebView()?.canScrollVertically(-1) == true
         }
@@ -139,7 +160,10 @@ class MainActivity : AppCompatActivity() {
             val wv = currentWebView() ?: return@setOnClickListener
             if (wv.canGoBack()) wv.goBack() else showToast("No previous page")
         }
-        btnBack.setOnLongClickListener { showHistoryDialog(); true }
+        btnBack.setOnLongClickListener {
+            BrowserDialogs.showHistory(this, prefs) { loadUrlInActiveTab(it) }
+            true
+        }
 
         btnForward.setOnClickListener {
             val wv = currentWebView() ?: return@setOnClickListener
@@ -150,7 +174,7 @@ class MainActivity : AppCompatActivity() {
         btnHome.setOnClickListener { loadUrlInActiveTab(Prefs.HOME_URL) }
         btnMenu.setOnClickListener { showMenu() }
         btnGo.setOnClickListener { submitUrl() }
-        btnTabs.setOnClickListener { showTabsDialog() }
+        tabsButton.setOnClickListener { showTabsDialog() }
 
         urlInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
@@ -161,8 +185,6 @@ class MainActivity : AppCompatActivity() {
         urlInput.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) urlInput.post { urlInput.selectAll() }
         }
-
-        updateShieldIcon()
     }
 
     private fun setupBackHandler() {
@@ -185,11 +207,59 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    // ---------- Appearance / position ----------
+
+    private fun accentColor(): Int = Accent.color(prefs.accentHex)
+
+    private fun applyAccent() {
+        val color = accentColor()
+        progressBar.progressTintList = ColorStateList.valueOf(color)
+        swipeRefresh.setColorSchemeColors(color)
+        btnTabs.backgroundTintList = ColorStateList.valueOf(color)
+        updateShieldIcon()
+    }
+
+    private fun applyBarPosition() {
+        browserContainer.removeView(bottomBar)
+        browserContainer.removeView(progressBar)
+        if (prefs.searchBarAtBottom) {
+            browserContainer.addView(progressBar)
+            browserContainer.addView(bottomBar)
+        } else {
+            browserContainer.addView(bottomBar, 0)
+            browserContainer.addView(progressBar, 1)
+        }
+    }
+
+    private fun syncPrefsOnResume() {
+        val darkChanged = lastForceDark != prefs.forceDark
+        val desktopChanged = lastDesktopMode != prefs.desktopMode
+        lastForceDark = prefs.forceDark
+        lastDesktopMode = prefs.desktopMode
+
+        if (darkChanged) tabs.forEach { applyForceDark(it.webView) }
+        if (desktopChanged) tabs.forEach { tab ->
+            tab.webView.settings.userAgentString =
+                if (prefs.desktopMode) DESKTOP_UA
+                else buildUserAgent(WebSettings.getDefaultUserAgent(this))
+        }
+        if (darkChanged || desktopChanged) {
+            val tab = currentTab()
+            if (tab != null && isInternalUrl(tab.url)) loadUrlInTab(tab, Prefs.HOME_URL)
+            else currentWebView()?.reload()
+        }
+    }
+
     // ---------- Tabs ----------
 
     private fun openNewTab(url: String = Prefs.HOME_URL, secret: Boolean = false) {
         val webView = createWebView(secret)
-        val tab = Tab(webView = webView, title = if (secret) "Secret Tab" else "New Tab", url = url, isSecret = secret)
+        val tab = Tab(
+            webView = webView,
+            title = if (secret) "Secret Tab" else "New Tab",
+            url = url,
+            isSecret = secret
+        )
         tabs.add(tab)
         switchToTab(tabs.lastIndex)
         loadUrlInTab(tab, url)
@@ -205,16 +275,14 @@ class MainActivity : AppCompatActivity() {
         activeTabIndex = index
         val tab = tabs[index]
         if (tab.webView.parent != null) (tab.webView.parent as ViewGroup).removeView(tab.webView)
-        webViewContainer.addView(tab.webView, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        val display = when {
-            tab.url == Prefs.HOME_URL -> ""
-            tab.url == "about:blank" -> ""
-            tab.url.startsWith("https://blank.local") -> ""
-            else -> tab.url
-        }
-        urlInput.setText(display)
+        webViewContainer.addView(
+            tab.webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        urlInput.setText(if (isInternalUrl(tab.url)) "" else tab.url)
         urlInput.hint = if (tab.isSecret) "Search or type URL (secret)" else getString(R.string.search_hint)
         progressBar.visibility = View.GONE
         swipeRefresh.isRefreshing = false
@@ -225,21 +293,28 @@ class MainActivity : AppCompatActivity() {
     private fun closeTab(index: Int) {
         if (index < 0 || index >= tabs.size) return
         val tab = tabs[index]
+
         if (tabs.size == 1) {
-            // Don't leave zero tabs; reset to home
-            tab.webView.stopLoading()
-            tab.webView.loadUrl("about:blank")
-            tab.url = Prefs.HOME_URL
-            tab.title = "New Tab"
-            loadUrlInTab(tab, Prefs.HOME_URL)
-            urlInput.setText("")
-            updateTabsCount()
+            // Don't leave zero tabs: destroy and start clean.
+            val wasSecret = tab.isSecret
+            webViewContainer.removeView(tab.webView)
+            destroyWebView(tab.webView)
+            tabs.clear()
+            activeTabIndex = -1
+            if (wasSecret) clearSecretTraces()
+            openNewTab(Prefs.HOME_URL, secret = false)
             return
         }
+
         val wasActive = index == activeTabIndex
+        val wasSecret = tab.isSecret
         webViewContainer.removeView(tab.webView)
+        tab.webView.clearHistory()
+        tab.webView.clearFormData()
         destroyWebView(tab.webView)
         tabs.removeAt(index)
+
+        if (wasSecret && tabs.none { it.isSecret }) clearSecretTraces()
 
         if (wasActive) {
             val newIndex = (index - 1).coerceAtLeast(0)
@@ -256,6 +331,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateTabsCount() {
         btnTabs.text = tabs.size.coerceAtMost(99).toString()
+        btnTabs.backgroundTintList = ColorStateList.valueOf(accentColor())
     }
 
     // ---------- WebView setup ----------
@@ -281,10 +357,16 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             allowContentAccess = true
-            setSupportMultipleWindows(false)
-            javaScriptCanOpenWindowsAutomatically = false
-            saveFormData = !secret
-            userAgentString = buildUserAgent(userAgentString)
+            // We always support multiple windows and decide in onCreateWindow,
+            // so we can show a "Pop-up blocked" toast when blocking.
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = !prefs.blockPopups
+            @Suppress("DEPRECATION")
+            saveFormData = false
+            cacheMode = if (secret) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+            userAgentString =
+                if (prefs.desktopMode) DESKTOP_UA
+                else buildUserAgent(userAgentString)
         }
 
         applyForceDark(wv)
@@ -295,7 +377,15 @@ class MainActivity : AppCompatActivity() {
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val uri = request.url
+                val uri = request.url ?: return false
+                if (uri.host == "null.search") {
+                    val q = uri.getQueryParameter("q").orEmpty()
+                    if (q.isNotBlank()) {
+                        val engine = SearchEngines.byId(prefs.searchEngineId)
+                        loadUrlInActiveTab(engine.searchUrl.replace("%s", Uri.encode(q)))
+                    }
+                    return true
+                }
                 val scheme = uri.scheme?.lowercase() ?: return false
                 if (scheme == "http" || scheme == "https") return false
                 // Handle external schemes (tel:, mailto:, upi:, intent:, etc.)
@@ -332,14 +422,7 @@ class MainActivity : AppCompatActivity() {
                     progressBar.visibility = View.GONE
                     swipeRefresh.isRefreshing = false
                     if (!urlInput.hasFocus()) {
-                        val display = when {
-                            url == null -> ""
-                            url == Prefs.HOME_URL -> ""
-                            url == "about:blank" -> ""
-                            url.startsWith("https://blank.local") -> ""
-                            else -> url
-                        }
-                        urlInput.setText(display)
+                        urlInput.setText(if (isInternalUrl(url)) "" else url)
                     }
                     updateSecurityIcon(url)
                     btnBack.isEnabled = view.canGoBack()
@@ -347,11 +430,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 // Save history (skip internal pages and secret tabs)
                 val finalUrl = url ?: return
-                if (!tab.isSecret && !isInternalUrl(finalUrl) && (finalUrl.startsWith("http://") || finalUrl.startsWith("https://"))) {
+                if (!tab.isSecret && !isInternalUrl(finalUrl) &&
+                    (finalUrl.startsWith("http://") || finalUrl.startsWith("https://"))
+                ) {
                     prefs.addHistory(HistoryEntry(tab.title, finalUrl, System.currentTimeMillis()))
                     prefs.lastUrl = finalUrl
                 }
-                // Secret tabs: never persist lastUrl/history.
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -359,11 +443,14 @@ class MainActivity : AppCompatActivity() {
                 if (!request.isForMainFrame) return
                 val desc = error.description?.toString() ?: "Unknown error"
                 val failingUrl = request.url?.toString() ?: ""
-                val html = errorPage(desc, failingUrl)
-                view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                view.loadDataWithBaseURL(null, errorPage(desc, failingUrl), "text/html", "UTF-8", null)
             }
 
-            override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+            override fun onReceivedSslError(
+                view: WebView,
+                handler: android.webkit.SslErrorHandler,
+                error: android.net.http.SslError
+            ) {
                 // Never silently proceed. Show a warning page and cancel the request.
                 handler.cancel()
                 val url = error.url ?: ""
@@ -376,8 +463,7 @@ class MainActivity : AppCompatActivity() {
                     android.net.http.SslError.SSL_INVALID -> "Certificate invalid"
                     else -> "SSL error"
                 }
-                val html = errorPage("Secure connection failed: $reason", url)
-                view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                view.loadDataWithBaseURL(null, errorPage("Secure connection failed: $reason", url), "text/html", "UTF-8", null)
             }
         }
 
@@ -395,6 +481,65 @@ class MainActivity : AppCompatActivity() {
                 tab.title = title?.takeIf { it.isNotBlank() } ?: tab.title
             }
 
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message
+            ): Boolean {
+                if (prefs.blockPopups) {
+                    showToast("Pop-up blocked")
+                    return false
+                }
+                openNewTab(Prefs.HOME_URL, secret = currentTab()?.isSecret == true)
+                val newWebView = currentWebView() ?: return false
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = newWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult?): Boolean {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(view.title ?: "This page says")
+                    .setMessage(message)
+                    .setPositiveButton("OK") { _, _ -> result?.confirm() }
+                    .setOnCancelListener { result?.cancel() }
+                    .show()
+                return true
+            }
+
+            override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult?): Boolean {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(view.title ?: "This page says")
+                    .setMessage(message)
+                    .setPositiveButton("OK") { _, _ -> result?.confirm() }
+                    .setNegativeButton("Cancel") { _, _ -> result?.cancel() }
+                    .setOnCancelListener { result?.cancel() }
+                    .show()
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?
+            ): Boolean {
+                val input = EditText(this@MainActivity)
+                input.setText(defaultValue ?: "")
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(view.title ?: "This page says")
+                    .setMessage(message)
+                    .setView(input)
+                    .setPositiveButton("OK") { _, _ -> result?.confirm(input.text.toString()) }
+                    .setNegativeButton("Cancel") { _, _ -> result?.cancel() }
+                    .setOnCancelListener { result?.cancel() }
+                    .show()
+                return true
+            }
+
             override fun onShowFileChooser(
                 webView: WebView,
                 callback: ValueCallback<Array<Uri>>,
@@ -403,8 +548,7 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback?.onReceiveValue(null)
                 filePathCallback = callback
                 return try {
-                    val intent = fileChooserParams.createIntent()
-                    fileChooserLauncher.launch(intent)
+                    fileChooserLauncher.launch(fileChooserParams.createIntent())
                     true
                 } catch (e: Exception) {
                     filePathCallback = null
@@ -422,9 +566,13 @@ class MainActivity : AppCompatActivity() {
                 customView = view
                 customViewCallback = callback
                 fullscreenContainer.visibility = View.VISIBLE
-                fullscreenContainer.addView(view, FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-                ))
+                fullscreenContainer.addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
                 bottomBar.visibility = View.GONE
                 swipeRefresh.visibility = View.GONE
             }
@@ -449,7 +597,8 @@ class MainActivity : AppCompatActivity() {
             wv.clearHistory()
             wv.removeAllViews()
             wv.destroy()
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+        }
     }
 
     private fun findTabForWebView(view: WebView): Tab? = tabs.find { it.webView === view }
@@ -460,8 +609,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUserAgent(existing: String): String {
-        // Remove the "wv" token marker lightly by keeping default UA but trimming "Version/x.x" oddities isn't necessary.
-        // Keep default UA for compatibility; just ensure it doesn't scream "wv" in some builds.
+        // Keep the default UA for compatibility; just drop the "; wv" marker.
         return existing.replace("; wv", "")
     }
 
@@ -471,7 +619,6 @@ class MainActivity : AppCompatActivity() {
             try {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDark)
             } catch (_: Throwable) {
-                // Fall back below
                 applyLegacyForceDark(wv)
             }
         } else {
@@ -500,35 +647,36 @@ class MainActivity : AppCompatActivity() {
     private fun submitUrl() {
         val input = urlInput.text.toString().trim()
         if (input.isEmpty()) return
-        val url = normalizeInput(input)
-        loadUrlInActiveTab(url)
+        loadUrlInActiveTab(normalizeInput(input))
         hideKeyboard()
     }
 
     private fun normalizeInput(input: String): String {
-        // If it looks like a URL, use it; otherwise search.
         val lower = input.lowercase()
         val hasScheme = lower.startsWith("http://") || lower.startsWith("https://")
         val looksLikeUrl = hasScheme || (input.contains(".") && !input.contains(" "))
         return when {
             hasScheme -> input
             looksLikeUrl -> "https://$input"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(input)
+            else -> SearchEngines.byId(prefs.searchEngineId).searchUrl.replace("%s", Uri.encode(input))
         }
     }
 
     private fun loadUrlInActiveTab(url: String) {
-        val tab = currentTab() ?: run { openNewTab(url); return }
+        val tab = currentTab() ?: run {
+            openNewTab(url)
+            return
+        }
         loadUrlInTab(tab, url)
     }
 
     private fun loadUrlInTab(tab: Tab, url: String) {
-        if (url == Prefs.HOME_URL || url == "about:blank" || url.isBlank()) {
+        if (isInternalUrl(url) || url.isBlank()) {
             tab.url = Prefs.HOME_URL
             tab.title = "New Tab"
             tab.webView.loadDataWithBaseURL(
                 "https://blank.local/",
-                NewTabPage.html(prefs.forceDark),
+                newTabHtml(),
                 "text/html",
                 "UTF-8",
                 null
@@ -541,23 +689,44 @@ class MainActivity : AppCompatActivity() {
         tab.webView.loadUrl(url)
     }
 
+    private fun newTabHtml(): String {
+        return NewTabPage.html(
+            isDark = prefs.forceDark,
+            accentHex = prefs.accentHex,
+            shortcuts = prefs.getShortcuts(),
+            backgroundDataUri = backgroundDataUri()
+        )
+    }
+
+    private fun backgroundDataUri(): String? {
+        val path = prefs.newTabBackground
+        if (path.isBlank()) return null
+        return try {
+            val file = File(path)
+            if (!file.exists()) return null
+            "data:image/jpeg;base64," + Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun handleExternalUri(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase() ?: return false
-        // Block javascript/data/file from being launched externally in weird ways
+        // Block javascript/data/file from being launched externally.
         if (scheme == "javascript" || scheme == "data" || scheme == "file") return true
 
         return try {
-            val intent = Intent(Intent.ACTION_VIEW, uri)
-            intent.addCategory(Intent.CATEGORY_BROWSABLE)
-            // For intent:// scheme, parse properly
             if (scheme == "intent") {
                 val parsed = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
                 parsed.addCategory(Intent.CATEGORY_BROWSABLE)
                 startActivity(parsed)
-                return true
+                true
+            } else {
+                val intent = Intent(Intent.ACTION_VIEW, uri)
+                intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                startActivity(intent)
+                true
             }
-            startActivity(intent)
-            true
         } catch (_: ActivityNotFoundException) {
             showToast("No app found to open this link")
             true
@@ -632,171 +801,111 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
             .replace("\"", "&quot;").replace("'", "&#39;")
     }
 
-    // ---------- Shield / Dark / Menu ----------
+    // ---------- Shield ----------
 
     private fun toggleShield() {
         prefs.shieldEnabled = !prefs.shieldEnabled
         updateShieldIcon()
-        showToast(if (prefs.shieldEnabled) "Shield ON (ads/trackers blocked)" else "Shield OFF for this session")
-        // Reload to apply change to current page resources
+        showToast(if (prefs.shieldEnabled) "Shield ON (ads/trackers blocked)" else "Shield OFF")
         currentWebView()?.reload()
     }
 
     private fun updateShieldIcon() {
-        val color = if (prefs.shieldEnabled) R.color.shield_on else R.color.shield_off
-        btnShield.setColorFilter(ContextCompat.getColor(this, color))
+        val color = if (prefs.shieldEnabled) accentColor()
+        else ContextCompat.getColor(this, R.color.shield_off)
+        btnShield.setColorFilter(color)
         btnShield.alpha = if (prefs.shieldEnabled) 1.0f else 0.6f
     }
 
-    private fun toggleForceDark() {
-        prefs.forceDark = !prefs.forceDark
-        tabs.forEach { applyForceDark(it.webView) }
-        showToast(if (prefs.forceDark) "Force dark mode ON" else "Force dark mode OFF")
-        // Reload web tabs; refresh internal new-tab page to match theme.
-        val tab = currentTab()
-        if (tab != null && (tab.url == Prefs.HOME_URL || tab.url == "about:blank" || tab.url.startsWith("https://blank.local"))) {
-            loadUrlInTab(tab, Prefs.HOME_URL)
-        } else {
-            currentWebView()?.reload()
-        }
-    }
+    // ---------- Menus ----------
+
+    private data class MenuAction(val icon: Int, val label: String, val action: () -> Unit)
 
     private fun showMenu() {
-        val darkLabel = if (prefs.forceDark) "Force dark mode: ON" else "Force dark mode: OFF"
-        val shieldLabel = if (prefs.shieldEnabled) "Shield: ON" else "Shield: OFF"
-        val desktopLabel = if (isDesktopMode()) "Desktop site: ON" else "Desktop site: OFF"
-        val items = arrayOf(
-            "New tab",
-            "New secret tab",
-            "Close secret tabs",
-            "Add bookmark",
-            "Bookmarks",
-            "History",
-            "Share page",
-            "Reader mode",
-            "Find in page",
-            desktopLabel,
-            darkLabel,
-            shieldLabel,
-            "NUKE: clear all data"
+        showActionSheet(
+            listOf(
+                MenuAction(R.drawable.ic_add, "New tab") { openNewTab(secret = false) },
+                MenuAction(R.drawable.ic_incognito, "New secret tab") { openNewTab(secret = true) },
+                MenuAction(R.drawable.ic_close, "Close secret tabs") { closeSecretTabs() },
+                MenuAction(R.drawable.ic_bookmark, "Add bookmark") { addBookmarkForCurrent() },
+                MenuAction(R.drawable.ic_bookmarks, "Bookmarks") {
+                    BrowserDialogs.showBookmarks(this, prefs) { loadUrlInActiveTab(it) }
+                },
+                MenuAction(R.drawable.ic_history, "History") {
+                    BrowserDialogs.showHistory(this, prefs) { loadUrlInActiveTab(it) }
+                },
+                MenuAction(R.drawable.ic_share, "Share page") { shareCurrentPage() },
+                MenuAction(R.drawable.ic_page_tools, "Page tools") { showPageTools() },
+                MenuAction(R.drawable.ic_settings, "Settings") {
+                    startActivity(Intent(this, SettingsActivity::class.java))
+                },
+            )
         )
-        AlertDialog.Builder(this)
-            .setTitle("Null")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> openNewTab(secret = false)
-                    1 -> openNewTab(secret = true)
-                    2 -> closeSecretTabs()
-                    3 -> addBookmarkForCurrent()
-                    4 -> showBookmarksDialog()
-                    5 -> showHistoryDialog()
-                    6 -> shareCurrentPage()
-                    7 -> enableReaderMode()
-                    8 -> showFindInPage()
-                    9 -> toggleDesktopMode()
-                    10 -> toggleForceDark()
-                    11 -> toggleShield()
-                    12 -> confirmNuke()
-                }
+    }
+
+    private fun showPageTools() {
+        showActionSheet(
+            listOf(
+                MenuAction(R.drawable.ic_page_tools, "Reader mode") { enableReaderMode() },
+                MenuAction(R.drawable.ic_search, "Find in page") { showFindInPage() },
+            )
+        )
+    }
+
+    private fun showActionSheet(actions: List<MenuAction>) {
+        val sheet = BottomSheetDialog(this)
+        val view = layoutInflater.inflate(R.layout.dialog_menu, null)
+        val container = view.findViewById<LinearLayout>(R.id.menuContainer)
+        actions.forEach { item ->
+            val row = layoutInflater.inflate(R.layout.item_menu_row, container, false)
+            row.findViewById<ImageView>(R.id.rowIcon).setImageResource(item.icon)
+            row.findViewById<TextView>(R.id.rowLabel).text = item.label
+            row.setOnClickListener {
+                sheet.dismiss()
+                item.action()
             }
-            .show()
-    }
-
-    private fun isDesktopMode(): Boolean {
-        val ua = currentWebView()?.settings?.userAgentString ?: return false
-        return !ua.contains("Mobile", ignoreCase = true)
-    }
-
-    private fun toggleDesktopMode() {
-        val wv = currentWebView() ?: return
-        val current = wv.settings.userAgentString ?: ""
-        val isDesktop = !current.contains("Mobile", ignoreCase = true)
-        if (isDesktop) {
-            // Restore to mobile-ish default
-            wv.settings.userAgentString = buildUserAgent(WebSettings.getDefaultUserAgent(this))
-            wv.settings.useWideViewPort = true
-            wv.settings.loadWithOverviewMode = true
-        } else {
-            wv.settings.userAgentString =
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-            wv.settings.useWideViewPort = true
-            wv.settings.loadWithOverviewMode = true
+            container.addView(row)
         }
-        wv.reload()
-        showToast(if (!isDesktop) "Desktop site ON" else "Desktop site OFF")
-    }
-
-    private fun addBookmarkForCurrent() {
-        val tab = currentTab() ?: return
-        val url = tab.url
-        if (url.isBlank() || url == Prefs.HOME_URL || url == "about:blank") {
-            showToast("Nothing to bookmark")
-            return
-        }
-        prefs.addBookmark(Bookmark(tab.title.ifBlank { url }, url))
-        showToast("Bookmarked")
-    }
-
-    private fun showBookmarksDialog() {
-        val bookmarks = prefs.getBookmarks()
-        if (bookmarks.isEmpty()) {
-            showToast("No bookmarks yet")
-            return
-        }
-        val labels = bookmarks.map { "${it.title}\n${it.url}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Bookmarks")
-            .setItems(labels) { _, which -> loadUrlInActiveTab(bookmarks[which].url) }
-            .setNeutralButton("Close", null)
-            .setNegativeButton("Delete one") { _, _ ->
-                val titles = bookmarks.map { it.title.ifBlank { it.url } }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("Delete bookmark")
-                    .setItems(titles) { _, which ->
-                        prefs.removeBookmark(bookmarks[which].url)
-                        showToast("Bookmark removed")
-                    }
-                    .show()
-            }
-            .show()
-    }
-
-    private fun showHistoryDialog() {
-        val history = prefs.getHistory()
-        if (history.isEmpty()) {
-            showToast("No history")
-            return
-        }
-        val labels = history.take(100).map { it.title.ifBlank { it.url } }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("History")
-            .setItems(labels) { _, which -> loadUrlInActiveTab(history[which].url) }
-            .setNeutralButton("Close", null)
-            .setNegativeButton("Clear history") { _, _ ->
-                prefs.clearHistory()
-                showToast("History cleared")
-            }
-            .show()
+        sheet.setContentView(view)
+        sheet.show()
     }
 
     private fun showTabsDialog() {
-        val labels = tabs.mapIndexed { i, tab ->
-            val marker = if (i == activeTabIndex) "● " else ""
-            val secret = if (tab.isSecret) "[Secret] " else ""
-            "$marker$secret${tab.title.ifBlank { tab.url }}"
-        }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Tabs (${tabs.size})")
-            .setItems(labels) { _, which -> switchToTab(which) }
-            .setPositiveButton("New tab") { _, _ -> openNewTab(secret = false) }
-            .setNegativeButton("Close current") { _, _ -> closeTab(activeTabIndex) }
-            .setNeutralButton("Secret tab") { _, _ -> openNewTab(secret = true) }
-            .show()
+        val sheet = BottomSheetDialog(this)
+        val view = layoutInflater.inflate(R.layout.dialog_tabs, null)
+        val container = view.findViewById<LinearLayout>(R.id.tabsContainer)
+        view.findViewById<TextView>(R.id.tabsTitle).text = "Tabs (${tabs.size})"
+        view.findViewById<TextView>(R.id.tabsNew).setOnClickListener {
+            sheet.dismiss()
+            openNewTab(secret = false)
+        }
+        view.findViewById<TextView>(R.id.tabsSecret).setOnClickListener {
+            sheet.dismiss()
+            openNewTab(secret = true)
+        }
+        tabs.forEachIndexed { index, tab ->
+            val row = layoutInflater.inflate(R.layout.item_tab_row, container, false)
+            row.findViewById<ImageView>(R.id.tabIcon)
+                .setImageResource(if (tab.isSecret) R.drawable.ic_incognito else R.drawable.ic_tab)
+            row.findViewById<TextView>(R.id.tabTitle).text = tab.title.ifBlank { tab.url }
+            row.findViewById<TextView>(R.id.tabUrl).text =
+                if (tab.isSecret) "Secret tab" else tab.url
+            row.findViewById<ImageView>(R.id.tabClose).setOnClickListener {
+                sheet.dismiss()
+                closeTab(index)
+            }
+            row.setOnClickListener {
+                sheet.dismiss()
+                switchToTab(index)
+            }
+            container.addView(row)
+        }
+        sheet.setContentView(view)
+        sheet.show()
     }
 
     private fun closeSecretTabs() {
-        val hasSecret = tabs.any { it.isSecret }
-        if (!hasSecret) {
+        if (tabs.none { it.isSecret }) {
             showToast("No secret tabs open")
             return
         }
@@ -830,14 +939,26 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
             cm.removeAllCookies(null)
             cm.flush()
             WebStorageHelper.clearAll(this)
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+        }
     }
 
-    private fun toggleSecretModeForCurrentTab() { }
+    // ---------- Page actions ----------
+
+    private fun addBookmarkForCurrent() {
+        val tab = currentTab() ?: return
+        val url = tab.url
+        if (url.isBlank() || isInternalUrl(url)) {
+            showToast("Nothing to bookmark")
+            return
+        }
+        prefs.addBookmark(Bookmark(tab.title.ifBlank { url }, url))
+        showToast("Bookmarked")
+    }
 
     private fun shareCurrentPage() {
         val url = currentTab()?.url.orEmpty()
-        if (url.isBlank() || url == Prefs.HOME_URL || url == "about:blank") {
+        if (url.isBlank() || isInternalUrl(url)) {
             showToast("Nothing to share")
             return
         }
@@ -923,7 +1044,7 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
     private fun confirmNuke() {
         AlertDialog.Builder(this)
             .setTitle("Nuke all data?")
-            .setMessage("This will clear cache, cookies, history, form data, and close all tabs. This cannot be undone.")
+            .setMessage("This clears cache, cookies, history, form data and closes all tabs. Bookmarks are kept.")
             .setPositiveButton("NUKE") { _, _ -> nukeEverything() }
             .setNegativeButton("Cancel", null)
             .show()
@@ -931,12 +1052,10 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
 
     private fun nukeEverything() {
         try {
-            // Clear cookies
             val cm = CookieManager.getInstance()
             cm.removeAllCookies(null)
             cm.flush()
 
-            // Clear per-webview data and close tabs
             val toDestroy = tabs.toList()
             tabs.clear()
             activeTabIndex = -1
@@ -949,16 +1068,11 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
                 destroyWebView(tab.webView)
             }
 
-            // Clear app webview storage/cache dirs
             WebStorageHelper.clearAll(this)
-
             prefs.clearHistory()
-            // keep bookmarks by design? The spec says "wipes ... history, form data, and closes all open tabs".
-            // Bookmarks are local user data; nuke should be aggressive but bookmarks are useful.
-            // We'll clear history/cookies/cache/forms/tabs. Keep bookmarks.
 
             showToast("All browsing data nuked")
-            openNewTab(Prefs.HOME_URL)
+            openNewTab(Prefs.HOME_URL, secret = false)
         } catch (e: Exception) {
             showToast("Nuke failed: ${e.message}")
         }
@@ -968,10 +1082,10 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
 
     private fun updateSecurityIcon(url: String?) {
         val isHttps = url?.startsWith("https://") == true
-        val icon = if (isHttps) R.drawable.ic_lock else R.drawable.ic_lock_open
-        urlSecurityIcon.setImageResource(icon)
-        val color = if (isHttps) R.color.accent else R.color.text_secondary_dark
-        urlSecurityIcon.setColorFilter(ContextCompat.getColor(this, color))
+        urlSecurityIcon.setImageResource(if (isHttps) R.drawable.ic_lock else R.drawable.ic_lock_open)
+        urlSecurityIcon.setColorFilter(
+            if (isHttps) accentColor() else ContextCompat.getColor(this, R.color.text_secondary_dark)
+        )
     }
 
     private fun hideKeyboard() {
@@ -1002,6 +1116,9 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
 
     override fun onResume() {
         super.onResume()
+        syncPrefsOnResume()
+        applyBarPosition()
+        applyAccent()
         currentWebView()?.onResume()
     }
 
@@ -1009,6 +1126,12 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
         tabs.forEach { destroyWebView(it.webView) }
         tabs.clear()
         super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_NUKE = "extra_nuke"
+        private const val DESKTOP_UA =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     }
 }
 

@@ -1,0 +1,257 @@
+package com.nullbrowser.app
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import java.io.File
+
+class SettingsActivity : AppCompatActivity() {
+
+    private lateinit var prefs: Prefs
+
+    private val pickBackground = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) saveBackground(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_settings)
+        prefs = Prefs(this)
+
+        findViewById<ImageButton>(R.id.settingsBack).setOnClickListener { finish() }
+
+        onRow(R.id.rowAccent) { pickAccent() }
+        onRow(R.id.rowDark) { prefs.forceDark = !prefs.forceDark; refresh() }
+        onRow(R.id.rowBarPosition) { pickBarPosition() }
+        onRow(R.id.rowBackground) { pickBackgroundDialog() }
+        onRow(R.id.rowShortcuts) { editShortcuts() }
+        onRow(R.id.rowSearchEngine) { pickSearchEngine() }
+        onRow(R.id.rowShield) { prefs.shieldEnabled = !prefs.shieldEnabled; refresh() }
+        onRow(R.id.rowPopups) { prefs.blockPopups = !prefs.blockPopups; refresh() }
+        onRow(R.id.rowClearData) { confirmClearData() }
+        onRow(R.id.rowDesktop) { prefs.desktopMode = !prefs.desktopMode; refresh() }
+        onRow(R.id.rowBookmarks) { BrowserDialogs.showBookmarks(this, prefs) { openUrl(it) } }
+        onRow(R.id.rowHistory) { BrowserDialogs.showHistory(this, prefs) { openUrl(it) } }
+
+        refresh()
+    }
+
+    private fun onRow(id: Int, action: () -> Unit) {
+        findViewById<View>(id).setOnClickListener { action() }
+    }
+
+    private fun setValue(id: Int, text: String) {
+        findViewById<TextView>(id).text = text
+    }
+
+    private fun refresh() {
+        setValue(R.id.valueAccent, Accent.nameOf(prefs.accentHex))
+        setValue(R.id.valueDark, onOff(prefs.forceDark))
+        setValue(R.id.valueBarPosition, if (prefs.searchBarAtBottom) "Bottom" else "Top")
+        setValue(R.id.valueBackground, if (prefs.newTabBackground.isEmpty()) "Default" else "Custom image")
+        setValue(R.id.valueShortcuts, "${prefs.getShortcuts().size} shortcuts")
+        setValue(R.id.valueSearchEngine, SearchEngines.nameOf(prefs.searchEngineId))
+        setValue(R.id.valueShield, onOff(prefs.shieldEnabled))
+        setValue(R.id.valuePopups, onOff(prefs.blockPopups))
+        setValue(R.id.valueDesktop, onOff(prefs.desktopMode))
+        setValue(R.id.valueVersion, "1.1.0")
+    }
+
+    private fun onOff(value: Boolean) = if (value) "ON" else "OFF"
+
+    private fun openUrl(url: String) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse(url)
+        }
+        startActivity(intent)
+    }
+
+    // ---------- Appearance ----------
+
+    private fun pickAccent() {
+        val palette = Accent.PALETTE
+        val names = palette.map { it.first }.toTypedArray()
+        val current = palette.indexOfFirst { it.second.equals(prefs.accentHex, ignoreCase = true) }
+        AlertDialog.Builder(this)
+            .setTitle("Accent color")
+            .setSingleChoiceItems(names, current) { dialog, which ->
+                prefs.accentHex = palette[which].second
+                refresh()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun pickBarPosition() {
+        val options = arrayOf("Bottom (one-handed)", "Top (Chrome style)")
+        AlertDialog.Builder(this)
+            .setTitle("Address bar position")
+            .setSingleChoiceItems(options, if (prefs.searchBarAtBottom) 0 else 1) { dialog, which ->
+                prefs.searchBarAtBottom = which == 0
+                refresh()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun pickBackgroundDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("New tab background")
+            .setItems(arrayOf("Pick image from gallery", "Remove custom image")) { _, which ->
+                when (which) {
+                    0 -> pickBackground.launch("image/*")
+                    1 -> {
+                        prefs.newTabBackground = ""
+                        runCatching { File(filesDir, "nt_background.jpg").delete() }
+                        refresh()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun saveBackground(uri: Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxDim / sample > 1400) sample *= 2
+
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return
+            val scale = 1400f / maxOf(bitmap.width, bitmap.height)
+            if (scale < 1f) {
+                bitmap = Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            }
+            val file = File(filesDir, "nt_background.jpg")
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+            prefs.newTabBackground = file.absolutePath
+            refresh()
+            Toast.makeText(this, "Background saved", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not load image", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---------- Home shortcuts ----------
+
+    private fun editShortcuts() {
+        val shortcuts = prefs.getShortcuts()
+        val labels = shortcuts.map { "${it.title}\n${it.url}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Home shortcuts")
+            .setItems(labels) { _, which -> shortcutOptions(which) }
+            .setPositiveButton("Add") { _, _ -> promptShortcut(null) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun shortcutOptions(index: Int) {
+        val list = prefs.getShortcuts()
+        val shortcut = list.getOrNull(index) ?: return
+        AlertDialog.Builder(this)
+            .setTitle(shortcut.title)
+            .setItems(arrayOf("Edit", "Delete")) { _, which ->
+                when (which) {
+                    0 -> promptShortcut(index)
+                    1 -> {
+                        list.removeAt(index)
+                        prefs.saveShortcuts(list)
+                        refresh()
+                        editShortcuts()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun promptShortcut(index: Int?) {
+        val list = prefs.getShortcuts()
+        val existing = index?.let { list.getOrNull(it) }
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val titleInput = EditText(this).apply {
+            hint = "Name"
+            setText(existing?.title ?: "")
+        }
+        val urlInput = EditText(this).apply {
+            hint = "https://example.com"
+            setText(existing?.url ?: "")
+        }
+        container.addView(titleInput)
+        container.addView(urlInput)
+
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "Add shortcut" else "Edit shortcut")
+            .setView(container)
+            .setPositiveButton("Save") { _, _ ->
+                val title = titleInput.text.toString().trim()
+                var url = urlInput.text.toString().trim()
+                if (title.isEmpty() || url.isEmpty()) return@setPositiveButton
+                if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+                val shortcut = Shortcut(title, url)
+                if (index != null && index < list.size) list[index] = shortcut else list.add(shortcut)
+                prefs.saveShortcuts(list)
+                refresh()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---------- Search ----------
+
+    private fun pickSearchEngine() {
+        val engines = SearchEngines.ALL
+        val names = engines.map { it.name }.toTypedArray()
+        val current = engines.indexOfFirst { it.id == prefs.searchEngineId }
+        AlertDialog.Builder(this)
+            .setTitle("Search engine")
+            .setSingleChoiceItems(names, current) { dialog, which ->
+                prefs.searchEngineId = engines[which].id
+                refresh()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    // ---------- Data ----------
+
+    private fun confirmClearData() {
+        AlertDialog.Builder(this)
+            .setTitle("Clear all browsing data?")
+            .setMessage("Cache, cookies, history, form data and open tabs will be wiped. Bookmarks are kept.")
+            .setPositiveButton("Clear") { _, _ ->
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    putExtra(MainActivity.EXTRA_NUKE, true)
+                }
+                startActivity(intent)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+}

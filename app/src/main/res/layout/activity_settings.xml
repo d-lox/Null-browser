@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_dark"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="16dp">
+
+        <ImageButton
+            android:id="@+id/settingsBack"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Back"
+            android:padding="10dp"
+            android:src="@drawable/ic_back"
+            android:tint="@color/text_primary_dark" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="Settings"
+            android:textColor="@color/text_primary_dark"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="32dp">
+
+            <TextView style="@style/SettingsSection" android:text="Appearance" />
+
+            <LinearLayout android:id="@+id/rowAccent" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Accent color" />
+                <TextView android:id="@+id/valueAccent" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowDark" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Force dark mode" />
+                <TextView android:id="@+id/valueDark" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowBarPosition" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Address bar position" />
+                <TextView android:id="@+id/valueBarPosition" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowBackground" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="New tab background" />
+                <TextView android:id="@+id/valueBackground" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowShortcuts" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Home shortcuts" />
+                <TextView android:id="@+id/valueShortcuts" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <TextView style="@style/SettingsSection" android:text="Search" />
+
+            <LinearLayout android:id="@+id/rowSearchEngine" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Search engine" />
+                <TextView android:id="@+id/valueSearchEngine" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <TextView style="@style/SettingsSection" android:text="Privacy" />
+
+            <LinearLayout android:id="@+id/rowShield" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Ad &amp; tracker shield" />
+                <TextView android:id="@+id/valueShield" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowPopups" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Block pop-ups" />
+                <TextView android:id="@+id/valuePopups" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowClearData" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Clear all browsing data" />
+                <TextView style="@style/SettingsRowValue" android:text="Nuke" />
+            </LinearLayout>
+
+            <TextView style="@style/SettingsSection" android:text="Browsing" />
+
+            <LinearLayout android:id="@+id/rowDesktop" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Desktop site" />
+                <TextView android:id="@+id/valueDesktop" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowBookmarks" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Bookmarks" />
+                <TextView style="@style/SettingsRowValue" android:text="›" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowHistory" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="History" />
+                <TextView style="@style/SettingsRowValue" android:text="›" />
+            </LinearLayout>
+
+            <TextView style="@style/SettingsSection" android:text="About" />
+
+            <LinearLayout style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Null" />
+                <TextView android:id="@+id/valueVersion" style="@style/SettingsRowValue" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

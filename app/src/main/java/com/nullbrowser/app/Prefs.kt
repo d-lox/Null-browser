@@ -17,6 +17,49 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_LAST_URL, HOME_URL) ?: HOME_URL
         set(value) = sp.edit().putString(KEY_LAST_URL, value).apply()
 
+    var searchEngineId: String
+        get() = sp.getString(KEY_SEARCH_ENGINE, SearchEngines.DEFAULT_ID) ?: SearchEngines.DEFAULT_ID
+        set(value) = sp.edit().putString(KEY_SEARCH_ENGINE, value).apply()
+
+    var searchBarAtBottom: Boolean
+        get() = sp.getBoolean(KEY_BAR_BOTTOM, true)
+        set(value) = sp.edit().putBoolean(KEY_BAR_BOTTOM, value).apply()
+
+    var accentHex: String
+        get() = sp.getString(KEY_ACCENT, Accent.DEFAULT_HEX) ?: Accent.DEFAULT_HEX
+        set(value) = sp.edit().putString(KEY_ACCENT, value).apply()
+
+    var newTabBackground: String
+        get() = sp.getString(KEY_NT_BG, "") ?: ""
+        set(value) = sp.edit().putString(KEY_NT_BG, value).apply()
+
+    var blockPopups: Boolean
+        get() = sp.getBoolean(KEY_BLOCK_POPUPS, true)
+        set(value) = sp.edit().putBoolean(KEY_BLOCK_POPUPS, value).apply()
+
+    var desktopMode: Boolean
+        get() = sp.getBoolean(KEY_DESKTOP, false)
+        set(value) = sp.edit().putBoolean(KEY_DESKTOP, value).apply()
+
+    // ---------- home shortcuts ----------
+
+    fun getShortcuts(): MutableList<Shortcut> {
+        val raw = sp.getString(KEY_SHORTCUTS, "") ?: ""
+        if (raw.isBlank()) return DEFAULT_SHORTCUTS.toMutableList()
+        val list = raw.lines().filter { it.isNotBlank() }.mapNotNull { line ->
+            val parts = line.split("\t", limit = 2)
+            if (parts.size == 2) Shortcut(parts[0], parts[1]) else null
+        }
+        return if (list.isEmpty()) DEFAULT_SHORTCUTS.toMutableList() else list.toMutableList()
+    }
+
+    fun saveShortcuts(list: List<Shortcut>) {
+        val raw = list.joinToString("\n") { "${it.title}\t${it.url}" }
+        sp.edit().putString(KEY_SHORTCUTS, raw).apply()
+    }
+
+    // ---------- bookmarks ----------
+
     fun getBookmarks(): MutableList<Bookmark> {
         val raw = sp.getString(KEY_BOOKMARKS, "") ?: ""
         if (raw.isBlank()) return mutableListOf()
@@ -44,6 +87,8 @@ class Prefs(context: Context) {
         saveBookmarks(list)
     }
 
+    // ---------- history ----------
+
     fun getHistory(): MutableList<HistoryEntry> {
         val raw = sp.getString(KEY_HISTORY, "") ?: ""
         if (raw.isBlank()) return mutableListOf()
@@ -68,13 +113,33 @@ class Prefs(context: Context) {
 
     companion object {
         const val HOME_URL = "about:blank"
+
+        val DEFAULT_SHORTCUTS = listOf(
+            Shortcut("DuckDuckGo", "https://duckduckgo.com/"),
+            Shortcut("Wikipedia", "https://en.wikipedia.org/"),
+            Shortcut("Hacker News", "https://news.ycombinator.com/"),
+            Shortcut("GitHub", "https://github.com/"),
+            Shortcut("Reddit", "https://www.reddit.com/"),
+            Shortcut("YouTube", "https://www.youtube.com/"),
+            Shortcut("Proton Mail", "https://mail.proton.me/"),
+            Shortcut("MDN", "https://developer.mozilla.org/"),
+        )
+
         private const val KEY_SHIELD = "shield_enabled"
         private const val KEY_DARK = "force_dark"
         private const val KEY_LAST_URL = "last_url"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_HISTORY = "history"
+        private const val KEY_SEARCH_ENGINE = "search_engine"
+        private const val KEY_BAR_BOTTOM = "bar_at_bottom"
+        private const val KEY_ACCENT = "accent_hex"
+        private const val KEY_NT_BG = "new_tab_background"
+        private const val KEY_SHORTCUTS = "home_shortcuts"
+        private const val KEY_BLOCK_POPUPS = "block_popups"
+        private const val KEY_DESKTOP = "desktop_mode"
     }
 }
 
 data class Bookmark(val title: String, val url: String)
 data class HistoryEntry(val title: String, val url: String, val time: Long)
+data class Shortcut(val title: String, val url: String)
