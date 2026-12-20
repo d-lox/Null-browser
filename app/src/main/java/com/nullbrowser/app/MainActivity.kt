@@ -12,12 +12,14 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Message
 import android.util.Base64
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.MimeTypeMap
@@ -49,6 +51,8 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -78,6 +82,7 @@ class MainActivity : AppCompatActivity() {
     private var activeTabIndex = -1
     private var lastForceDark = false
     private var lastDesktopMode = false
+    private var passwordPromptShowing = false
 
     // File upload
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -187,6 +192,121 @@ class MainActivity : AppCompatActivity() {
         }
         urlInput.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) urlInput.post { urlInput.selectAll() }
+        }
+
+        setupTabSwipe()
+    }
+
+    /** Swipe left/right on the tab counter button to switch tabs. */
+    private fun setupTabSwipe() {
+        val threshold = 44f * resources.displayMetrics.density
+        var startX = 0f
+        var startY = 0f
+        var swiped = false
+        tabsButton.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = ev.rawX
+                    startY = ev.rawY
+                    swiped = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!swiped) {
+                        val dx = ev.rawX - startX
+                        val dy = ev.rawY - startY
+                        if (kotlin.math.abs(dx) > threshold &&
+                            kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
+                        ) {
+                            swiped = switchTabBySwipe(if (dx < 0) 1 else -1)
+                        }
+                    }
+                    swiped
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val consumed = swiped
+                    swiped = false
+                    consumed
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun switchTabBySwipe(delta: Int): Boolean {
+        if (tabs.size < 2) return false
+        val next = ((activeTabIndex + delta) % tabs.size + tabs.size) % tabs.size
+        switchToTab(next)
+        return true
+    }
+
+    /**
+     * Edge-swipe navigation: swipe right from the left edge to go back,
+     * swipe left from the right edge to go forward.
+     */
+    private fun createEdgeSwipeListener(wv: WebView): View.OnTouchListener {
+        val density = resources.displayMetrics.density
+        val edge = 28f * density
+        val threshold = 72f * density
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        var mode = 0 // 0 = none, 1 = back, 2 = forward
+        var startX = 0f
+        var startY = 0f
+        var swiped = false
+        return object : View.OnTouchListener {
+            override fun onTouch(v: View, ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        mode = 0
+                        swiped = false
+                        startX = ev.rawX
+                        startY = ev.rawY
+                        val w = v.width
+                        if (w > 0) {
+                            if (ev.x <= edge) mode = 1
+                            else if (ev.x >= w - edge) mode = 2
+                        }
+                        return false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (mode == 0) return false
+                        val dx = ev.rawX - startX
+                        val dy = ev.rawY - startY
+                        val wanted = if (mode == 1) dx else -dx
+                        if (!swiped && wanted > slop && wanted > kotlin.math.abs(dy) * 1.5f) {
+                            swiped = true
+                        }
+                        return swiped
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val m = mode
+                        mode = 0
+                        if (m != 0) {
+                            val dx = ev.rawX - startX
+                            val dy = ev.rawY - startY
+                            val wanted = if (m == 1) dx else -dx
+                            val ok = swiped || (wanted > threshold && wanted > kotlin.math.abs(dy) * 1.5f)
+                            swiped = false
+                            if (ok) {
+                                if (m == 1) {
+                                    if (wv.canGoBack()) wv.goBack() else showToast("No previous page")
+                                } else {
+                                    if (wv.canGoForward()) wv.goForward() else showToast("No forward page")
+                                }
+                                return true
+                            }
+                        }
+                        swiped = false
+                        return false
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        mode = 0
+                        swiped = false
+                        return false
+                    }
+                    else -> return false
+                }
+            }
         }
     }
 
@@ -396,6 +516,9 @@ class MainActivity : AppCompatActivity() {
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, false)
 
+        wv.addJavascriptInterface(PasswordBridge(wv), PasswordTools.BRIDGE_NAME)
+        wv.setOnTouchListener(createEdgeSwipeListener(wv))
+
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url ?: return false
@@ -457,6 +580,7 @@ class MainActivity : AppCompatActivity() {
                     prefs.addHistory(HistoryEntry(tab.title, finalUrl, System.currentTimeMillis()))
                     prefs.lastUrl = finalUrl
                 }
+                injectPasswordTools(tab, view, finalUrl)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -614,6 +738,7 @@ class MainActivity : AppCompatActivity() {
         try {
             wv.stopLoading()
             wv.loadUrl("about:blank")
+            wv.removeJavascriptInterface(PasswordTools.BRIDGE_NAME)
             wv.webChromeClient = null
             wv.clearHistory()
             wv.removeAllViews()
@@ -770,7 +895,8 @@ class MainActivity : AppCompatActivity() {
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
             val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
+            val id = dm.enqueue(request)
+            prefs.addDownload(DownloadRecord(id, filename, url, System.currentTimeMillis()))
             showToast("Downloading: $filename")
         } catch (e: Exception) {
             showToast("Download failed: ${e.message ?: "unknown error"}")
@@ -780,6 +906,96 @@ class MainActivity : AppCompatActivity() {
     private fun guessMimeType(filename: String): String {
         val ext = filename.substringAfterLast('.', "").lowercase()
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    }
+
+    // ---------- Password manager ----------
+
+    inner class PasswordBridge(private val wv: WebView) {
+        @JavascriptInterface
+        fun onLoginSubmit(data: String) {
+            runOnUiThread { handleLoginSubmit(wv, data) }
+        }
+    }
+
+    private fun handleLoginSubmit(wv: WebView, data: String) {
+        val tab = findTabForWebView(wv) ?: return
+        if (tab.isSecret) return
+        val rawUrl = wv.url ?: return
+        val uri = Uri.parse(rawUrl)
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return
+        val site = PasswordTools.normalizeSite(uri.host ?: return)
+        if (site.isBlank()) return
+        try {
+            val json = JSONObject(data)
+            val username = json.optString("username", "").trim().take(200)
+            val password = json.optString("password", "").take(500)
+            if (password.isEmpty()) return
+            promptSavePassword(site, username, password)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun promptSavePassword(site: String, username: String, password: String) {
+        if (passwordPromptShowing) return
+        val existing = prefs.getSavedPasswords().firstOrNull {
+            it.site.equals(site, true) && it.username == username
+        }
+        if (existing?.password == password) return
+        passwordPromptShowing = true
+        val masked = "•".repeat(password.length.coerceIn(1, 12))
+        val message = buildString {
+            append("Save this password for ")
+            append(site)
+            append("?\n\n")
+            if (username.isNotBlank()) append("Username: ").append(username).append('\n')
+            append("Password: ").append(masked)
+            if (existing != null) append("\n\nThis replaces the password already saved for this site.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Save password?")
+            .setMessage(message)
+            .setPositiveButton("Save") { _, _ ->
+                val ok = prefs.savePassword(SavedPassword(site, username, password))
+                showToast(if (ok) "Password saved — Settings › Saved passwords" else "Could not save password")
+            }
+            .setNegativeButton("Not now", null)
+            .setOnDismissListener { passwordPromptShowing = false }
+            .show()
+    }
+
+    private fun injectPasswordTools(tab: Tab, wv: WebView, url: String) {
+        if (tab.isSecret) return
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        try {
+            wv.evaluateJavascript(PasswordTools.CAPTURE_JS, null)
+        } catch (_: Exception) {
+            return
+        }
+        val host = Uri.parse(url).host ?: return
+        val creds = prefs.getSavedPasswords().filter {
+            PasswordTools.siteMatches(it.site, host)
+        }
+        if (creds.isEmpty()) return
+        val arr = JSONArray()
+        for (c in creds) {
+            val obj = JSONObject()
+            obj.put("u", c.username)
+            obj.put("p", c.password)
+            arr.put(obj)
+        }
+        val js = PasswordTools.autofillJs(arr.toString())
+        try {
+            wv.evaluateJavascript(js, null)
+        } catch (_: Exception) {
+        }
+        // Retry once for pages that render their login form after load.
+        wv.postDelayed({
+            try {
+                if (findTabForWebView(wv) === tab) wv.evaluateJavascript(js, null)
+            } catch (_: Exception) {
+            }
+        }, 1200)
     }
 
     private fun emptyResponse(): WebResourceResponse {
@@ -854,6 +1070,9 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
                 },
                 MenuAction(R.drawable.ic_history, "History") {
                     BrowserDialogs.showHistory(this, prefs) { loadUrlInActiveTab(it) }
+                },
+                MenuAction(R.drawable.ic_download, "Downloads") {
+                    BrowserDialogs.showDownloads(this, prefs)
                 },
                 MenuAction(R.drawable.ic_share, "Share page") { shareCurrentPage() },
                 MenuAction(R.drawable.ic_page_tools, "Page tools") { showPageTools() },

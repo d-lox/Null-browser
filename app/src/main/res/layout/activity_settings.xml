@@ -89,6 +89,11 @@
                 <TextView android:id="@+id/valuePopups" style="@style/SettingsRowValue" />
             </LinearLayout>
 
+            <LinearLayout android:id="@+id/rowPasswords" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Saved passwords" />
+                <TextView android:id="@+id/valuePasswords" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
             <LinearLayout android:id="@+id/rowClearData" style="@style/SettingsRow">
                 <TextView style="@style/SettingsRowLabel" android:text="Clear all browsing data" />
                 <TextView style="@style/SettingsRowValue" android:text="Nuke" />
@@ -121,6 +126,11 @@
             <LinearLayout android:id="@+id/rowHistory" style="@style/SettingsRow">
                 <TextView style="@style/SettingsRowLabel" android:text="History" />
                 <TextView style="@style/SettingsRowValue" android:text="›" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/rowDownloads" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Downloads" />
+                <TextView android:id="@+id/valueDownloads" style="@style/SettingsRowValue" />
             </LinearLayout>
 
             <TextView style="@style/SettingsSection" android:text="About" />

@@ -13,6 +13,10 @@ A minimal, anti-bloat Android browser (Kotlin + built-in Android WebView).
 - Lightweight tabs, local bookmarks/history (no cloud)
 - **Secret tabs** (private): no history saved, no form data saved, cleared on close
 - DownloadManager support, external intent handling, file upload, fullscreen video
+- **Downloads list** (3-dot menu → Downloads and Settings → Downloads): status, tap to open, clear list
+- **Saved passwords** (Settings → Saved passwords): save prompt on login, best-effort autofill, manually add/copy/delete. Passwords are encrypted with an AES-GCM key in the Android Keystore and never synced.
+- **Gestures**: swipe right from the left edge to go back, swipe left from the right edge to go forward, swipe left/right on the tab counter to switch tabs
+- Single search/address bar (the home page no longer has a duplicate search box)
 
 ## What it is NOT
 No news feed, no crypto, no AI assistants, no rewards, no telemetry/analytics SDKs.
@@ -43,3 +47,5 @@ This keeps the same signing key across updates so installs can upgrade without l
 - "Nuke" clears browsing data aggressively but keeps bookmarks.
 - Secret tabs do not save browsing history or form data. (WebView cookie storage is global on Android; use Nuke for a full wipe.)
 - Reader mode is a best-effort JS cleanup pass.
+- Password saving/autofill works on most standard login forms via injected JavaScript; some sites (e.g. logins inside cross-origin frames or unusual multi-step flows) may not trigger the save prompt — use Settings → Saved passwords → Add for those. Secret tabs never save or autofill passwords.
+- Clearing all browsing data ("Nuke") keeps bookmarks and saved passwords; delete those separately in Settings.

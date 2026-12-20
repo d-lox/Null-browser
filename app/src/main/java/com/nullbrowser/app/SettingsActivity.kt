@@ -1,10 +1,14 @@
 package com.nullbrowser.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageButton
@@ -53,6 +57,8 @@ class SettingsActivity : AppCompatActivity() {
         onRow(R.id.rowDesktop) { prefs.desktopMode = !prefs.desktopMode; refresh() }
         onRow(R.id.rowBookmarks) { BrowserDialogs.showBookmarks(this, prefs) { openUrl(it) } }
         onRow(R.id.rowHistory) { BrowserDialogs.showHistory(this, prefs) { openUrl(it) } }
+        onRow(R.id.rowDownloads) { BrowserDialogs.showDownloads(this, prefs) }
+        onRow(R.id.rowPasswords) { showPasswords() }
 
         refresh()
     }
@@ -77,7 +83,11 @@ class SettingsActivity : AppCompatActivity() {
         setValue(R.id.valueDesktop, onOff(prefs.desktopMode))
         setValue(R.id.valueVpn, vpnStatusText())
         setValue(R.id.valueTor, onOff(prefs.torEnabled))
-        setValue(R.id.valueVersion, "1.2.0")
+        val pwCount = prefs.getSavedPasswords().size
+        setValue(R.id.valuePasswords, if (pwCount == 0) "None" else "$pwCount saved")
+        val dlCount = prefs.getDownloads().size
+        setValue(R.id.valueDownloads, if (dlCount == 0) "None" else "$dlCount")
+        setValue(R.id.valueVersion, "1.3.0")
     }
 
     private fun onOff(value: Boolean) = if (value) "ON" else "OFF"
@@ -380,6 +390,98 @@ class SettingsActivity : AppCompatActivity() {
         prefs.torEnabled = true
         refresh()
         toast("Tor routing on — make sure Orbot is running")
+    }
+
+    // ---------- Saved passwords ----------
+
+    private fun showPasswords() {
+        val list = prefs.getSavedPasswords()
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Saved passwords")
+            .setPositiveButton("Add") { _, _ -> promptAddPassword() }
+            .setNegativeButton("Close", null)
+        if (list.isEmpty()) {
+            builder.setMessage(
+                "No saved passwords yet.\n\n" +
+                    "When you sign in on a website, Null can offer to save the password here. " +
+                    "You can also add one manually.\n\n" +
+                    "Passwords are encrypted with a key kept in this phone's Android Keystore. " +
+                    "They are not synced anywhere."
+            )
+        } else {
+            val labels = list.map {
+                "${it.site}\n${it.username.ifBlank { "(no username)" }}"
+            }.toTypedArray()
+            builder.setItems(labels) { _, which -> showPasswordOptions(list[which]) }
+        }
+        builder.show()
+    }
+
+    private fun showPasswordOptions(entry: SavedPassword) {
+        AlertDialog.Builder(this)
+            .setTitle(entry.site)
+            .setMessage("Username: ${entry.username.ifBlank { "(none)" }}\nPassword: ${entry.password}")
+            .setPositiveButton("Copy password") { _, _ -> copyText("password", entry.password) }
+            .setNeutralButton("Copy user") { _, _ ->
+                if (entry.username.isBlank()) toast("No username saved")
+                else copyText("username", entry.username)
+            }
+            .setNegativeButton("Delete") { _, _ ->
+                prefs.removePassword(entry.site, entry.username)
+                refresh()
+                toast("Password deleted")
+            }
+            .show()
+    }
+
+    private fun promptAddPassword() {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val siteInput = EditText(this).apply {
+            hint = "Website (example.com)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+        }
+        val userInput = EditText(this).apply {
+            hint = "Username or email"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setSingleLine(true)
+        }
+        val passInput = EditText(this).apply {
+            hint = "Password"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        container.addView(siteInput)
+        container.addView(userInput)
+        container.addView(passInput)
+        AlertDialog.Builder(this)
+            .setTitle("Add password")
+            .setView(container)
+            .setPositiveButton("Save") { _, _ ->
+                val site = PasswordTools.normalizeSite(siteInput.text.toString())
+                val user = userInput.text.toString().trim()
+                val pass = passInput.text.toString()
+                if (site.isBlank() || pass.isEmpty()) {
+                    toast("Website and password are required")
+                    return@setPositiveButton
+                }
+                val ok = prefs.savePassword(SavedPassword(site, user, pass))
+                refresh()
+                toast(if (ok) "Password saved" else "Could not save password")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun copyText(label: String, value: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        toast("Copied $label")
     }
 
     // ---------- Data ----------

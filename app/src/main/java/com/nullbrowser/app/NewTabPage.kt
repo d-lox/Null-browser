@@ -53,15 +53,6 @@ object NewTabPage {
   .tag {
     margin-top: 8px; font-size: 13px; color: $sub; letter-spacing: 1px;
   }
-  .search-wrap { margin-top: 36px; width: 100%; max-width: 560px; }
-  .search-wrap form { width: 100%; }
-  .search-input {
-    width: 100%; padding: 14px 18px;
-    border-radius: 28px; border: 1px solid $border;
-    background: $card; color: $fg; font-size: 16px;
-    outline: none;
-  }
-  .search-input:focus { border-color: $accent; }
   .shortcuts {
     margin-top: 36px;
     width: 100%; max-width: 560px;
@@ -95,12 +86,6 @@ object NewTabPage {
 <body>
   <div class="brand">NU<span>L</span>L</div>
   <div class="tag">quiet, clean browsing</div>
-
-  <div class="search-wrap">
-    <form action="https://null.search/" method="GET">
-      <input class="search-input" type="text" name="q" placeholder="Search the web..." autocomplete="off" />
-    </form>
-  </div>
 
   <div class="shortcuts">
 $shortcutHtml
