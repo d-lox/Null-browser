@@ -118,6 +118,11 @@
                 <TextView android:id="@+id/valueDesktop" style="@style/SettingsRowValue" />
             </LinearLayout>
 
+            <LinearLayout android:id="@+id/rowChromeCompat" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Chrome compatibility mode" />
+                <TextView android:id="@+id/valueChromeCompat" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
             <LinearLayout android:id="@+id/rowBookmarks" style="@style/SettingsRow">
                 <TextView style="@style/SettingsRowLabel" android:text="Bookmarks" />
                 <TextView style="@style/SettingsRowValue" android:text="›" />

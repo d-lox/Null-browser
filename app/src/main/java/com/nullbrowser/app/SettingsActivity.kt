@@ -55,6 +55,14 @@ class SettingsActivity : AppCompatActivity() {
         onRow(R.id.rowVpn) { showVpnDialog() }
         onRow(R.id.rowTor) { toggleTor() }
         onRow(R.id.rowDesktop) { prefs.desktopMode = !prefs.desktopMode; refresh() }
+        onRow(R.id.rowChromeCompat) {
+            prefs.chromeCompatEnabled = !prefs.chromeCompatEnabled
+            refresh()
+            toast(
+                if (prefs.chromeCompatEnabled) "Chrome compatibility on: govt/payment sites should work"
+                else "Chrome compatibility off"
+            )
+        }
         onRow(R.id.rowBookmarks) { BrowserDialogs.showBookmarks(this, prefs) { openUrl(it) } }
         onRow(R.id.rowHistory) { BrowserDialogs.showHistory(this, prefs) { openUrl(it) } }
         onRow(R.id.rowDownloads) { BrowserDialogs.showDownloads(this, prefs) }
@@ -81,13 +89,14 @@ class SettingsActivity : AppCompatActivity() {
         setValue(R.id.valueShield, onOff(prefs.shieldEnabled))
         setValue(R.id.valuePopups, onOff(prefs.blockPopups))
         setValue(R.id.valueDesktop, onOff(prefs.desktopMode))
+        setValue(R.id.valueChromeCompat, onOff(prefs.chromeCompatEnabled))
         setValue(R.id.valueVpn, vpnStatusText())
         setValue(R.id.valueTor, onOff(prefs.torEnabled))
         val pwCount = prefs.getSavedPasswords().size
         setValue(R.id.valuePasswords, if (pwCount == 0) "None" else "$pwCount saved")
         val dlCount = prefs.getDownloads().size
         setValue(R.id.valueDownloads, if (dlCount == 0) "None" else "$dlCount")
-        setValue(R.id.valueVersion, "1.3.0")
+        setValue(R.id.valueVersion, "1.4.0 (Final Beta)")
     }
 
     private fun onOff(value: Boolean) = if (value) "ON" else "OFF"

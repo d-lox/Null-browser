@@ -42,6 +42,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_DESKTOP, false)
         set(value) = sp.edit().putBoolean(KEY_DESKTOP, value).apply()
 
+    /** Chrome Compatibility Mode: Chrome-like UA/client hints, 3P cookies, JS windows. Default ON. */
+    var chromeCompatEnabled: Boolean
+        get() = sp.getBoolean(KEY_CHROME_COMPAT, true)
+        set(value) = sp.edit().putBoolean(KEY_CHROME_COMPAT, value).apply()
+
     var torEnabled: Boolean
         get() = sp.getBoolean(KEY_TOR, false)
         set(value) = sp.edit().putBoolean(KEY_TOR, value).apply()
@@ -223,6 +228,7 @@ class Prefs(context: Context) {
         private const val KEY_SHORTCUTS = "home_shortcuts"
         private const val KEY_BLOCK_POPUPS = "block_popups"
         private const val KEY_DESKTOP = "desktop_mode"
+        private const val KEY_CHROME_COMPAT = "chrome_compat_enabled"
         private const val KEY_TOR = "tor_enabled"
         private const val KEY_PASSWORDS = "saved_passwords"
         private const val KEY_DOWNLOADS = "downloads_list"

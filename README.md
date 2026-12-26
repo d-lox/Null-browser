@@ -17,6 +17,12 @@ A minimal, anti-bloat Android browser (Kotlin + built-in Android WebView).
 - **Saved passwords** (Settings → Saved passwords): save prompt on login, best-effort autofill, manually add/copy/delete. Passwords are encrypted with an AES-GCM key in the Android Keystore and never synced.
 - **Gestures**: swipe right from the left edge to go back, swipe left from the right edge to go forward, swipe left/right on the tab counter to switch tabs
 - Single search/address bar (the home page no longer has a duplicate search box)
+- **Chrome Compatibility Mode** (Settings → Browsing, **default ON**) so strict portals — Indian government/exam sites (e.g. NTA/NEET forms), payment gateways, and PDF downloads — stop rejecting Null as an in-app WebView:
+  - User-Agent cleaned to match Chrome for Android (drops `; wv` and `Version/4.0 `), and `Sec-CH-UA` client hints spoofed via AndroidX WebKit (`WebSettingsCompat.setUserAgentMetadata`): the `Android WebView` brand becomes `Google Chrome`, keeping the device's Chromium version. An empty `X-Requested-With` origin allow-list is also set where the WebView supports it, so the app package doesn't leak.
+  - JS, DOM storage, database, wide viewport/overview loading, and mixed-content compatibility enabled; first- **and third-party** cookies allowed (payment/CAPTCHA flows need them), flushed on page finish and on pause.
+  - JS windows/pop-ups open in a new in-app tab in compat mode (payment redirects, CAPTCHAs) even if pop-up blocking is on.
+  - File uploads (photos/signatures/certificates), and downloads handled via DownloadManager with cookies + UA + Referer — including direct `.pdf` links and client-generated `blob:`/`data:` files (admit cards, receipts).
+  - SSL errors are **never** silently bypassed: a warning dialog defaults to **Go Back**; continuing is an explicit user choice.
 
 ## What it is NOT
 No news feed, no crypto, no AI assistants, no rewards, no telemetry/analytics SDKs.

@@ -3,14 +3,17 @@ package com.nullbrowser.app
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Message
+import android.provider.MediaStore
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
@@ -82,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private var activeTabIndex = -1
     private var lastForceDark = false
     private var lastDesktopMode = false
+    private var lastChromeCompat = true
     private var passwordPromptShowing = false
 
     // File upload
@@ -110,6 +114,7 @@ class MainActivity : AppCompatActivity() {
 
         lastForceDark = prefs.forceDark
         lastDesktopMode = prefs.desktopMode
+        lastChromeCompat = prefs.chromeCompatEnabled
         applyBarPosition()
         applyAccent()
         applyTorProxy()
@@ -375,16 +380,25 @@ class MainActivity : AppCompatActivity() {
     private fun syncPrefsOnResume() {
         val darkChanged = lastForceDark != prefs.forceDark
         val desktopChanged = lastDesktopMode != prefs.desktopMode
+        val compatChanged = lastChromeCompat != prefs.chromeCompatEnabled
         lastForceDark = prefs.forceDark
         lastDesktopMode = prefs.desktopMode
+        lastChromeCompat = prefs.chromeCompatEnabled
 
         if (darkChanged) tabs.forEach { applyForceDark(it.webView) }
-        if (desktopChanged) tabs.forEach { tab ->
-            tab.webView.settings.userAgentString =
+        if (desktopChanged || compatChanged) tabs.forEach { tab ->
+            val wv = tab.webView
+            wv.settings.userAgentString =
                 if (prefs.desktopMode) DESKTOP_UA
                 else buildUserAgent(WebSettings.getDefaultUserAgent(this))
+            wv.settings.javaScriptCanOpenWindowsAutomatically =
+                prefs.chromeCompatEnabled || !prefs.blockPopups
+            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, prefs.chromeCompatEnabled)
+            if (prefs.chromeCompatEnabled && !prefs.desktopMode) {
+                ChromeCompat.applyClientHints(wv.settings, wv.settings.userAgentString)
+            }
         }
-        if (darkChanged || desktopChanged) {
+        if (darkChanged || desktopChanged || compatChanged) {
             val tab = currentTab()
             if (tab != null && isInternalUrl(tab.url)) loadUrlInTab(tab, Prefs.HOME_URL)
             else currentWebView()?.reload()
@@ -499,9 +513,11 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = true
             allowContentAccess = true
             // We always support multiple windows and decide in onCreateWindow,
-            // so we can show a "Pop-up blocked" toast when blocking.
+            // so we can show a "Pop-up blocked" toast when blocking. In Chrome
+            // Compatibility Mode JS windows are always allowed: payment
+            // gateways and CAPTCHAs open helper windows that must not fail.
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = !prefs.blockPopups
+            javaScriptCanOpenWindowsAutomatically = prefs.chromeCompatEnabled || !prefs.blockPopups
             @Suppress("DEPRECATION")
             saveFormData = false
             cacheMode = if (secret) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
@@ -512,11 +528,20 @@ class MainActivity : AppCompatActivity() {
 
         applyForceDark(wv)
 
+        // Spoof Sec-CH-UA brands ("Google Chrome", not "Android WebView")
+        // and stop X-Requested-With package leakage, where supported.
+        if (prefs.chromeCompatEnabled && !prefs.desktopMode) {
+            ChromeCompat.applyClientHints(wv.settings, wv.settings.userAgentString)
+        }
+
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(wv, false)
+        // Payment gateways (PayU/Razorpay/CCAvenue/BillDesk) and embedded
+        // CAPTCHAs rely on third-party cookies; allow them in compat mode.
+        cm.setAcceptThirdPartyCookies(wv, prefs.chromeCompatEnabled)
 
         wv.addJavascriptInterface(PasswordBridge(wv), PasswordTools.BRIDGE_NAME)
+        wv.addJavascriptInterface(BlobDownloadBridge(), BLOB_BRIDGE)
         wv.setOnTouchListener(createEdgeSwipeListener(wv))
 
         wv.webViewClient = object : WebViewClient() {
@@ -531,7 +556,15 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 val scheme = uri.scheme?.lowercase() ?: return false
-                if (scheme == "http" || scheme == "https") return false
+                if (scheme == "http" || scheme == "https") {
+                    // WebView can't render PDFs (admit cards, receipts):
+                    // send direct .pdf navigations to DownloadManager.
+                    if (isPdfUrl(uri)) {
+                        handleDownload(uri.toString(), view.settings.userAgentString, null, "application/pdf", view)
+                        return true
+                    }
+                    return false
+                }
                 // Handle external schemes (tel:, mailto:, upi:, intent:, etc.)
                 return handleExternalUri(uri)
             }
@@ -559,6 +592,12 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
+                // Persist session cookies promptly: govt/payment flows often
+                // redirect or POST away right after this page sets them.
+                try {
+                    CookieManager.getInstance().flush()
+                } catch (_: Exception) {
+                }
                 val tab = findTabForWebView(view) ?: return
                 tab.url = url ?: tab.url
                 tab.title = view.title?.takeIf { it.isNotBlank() } ?: url ?: "New Tab"
@@ -596,9 +635,10 @@ class MainActivity : AppCompatActivity() {
                 handler: android.webkit.SslErrorHandler,
                 error: android.net.http.SslError
             ) {
-                // Never silently proceed. Show a warning page and cancel the request.
-                handler.cancel()
-                val url = error.url ?: ""
+                // Never blindly proceed. Warn explicitly, defaulting to
+                // "Go Back"; continuing is a deliberate user choice (some
+                // official portals run flaky/broken certificates).
+                val url = error.url ?: view.url ?: ""
                 val reason = when (error.primaryError) {
                     android.net.http.SslError.SSL_EXPIRED -> "Certificate expired"
                     android.net.http.SslError.SSL_IDMISMATCH -> "Certificate hostname mismatch"
@@ -608,7 +648,36 @@ class MainActivity : AppCompatActivity() {
                     android.net.http.SslError.SSL_INVALID -> "Certificate invalid"
                     else -> "SSL error"
                 }
-                view.loadDataWithBaseURL(null, errorPage("Secure connection failed: $reason", url), "text/html", "UTF-8", null)
+                if (findTabForWebView(view) !== currentTab() || isFinishing || isDestroyed) {
+                    handler.cancel()
+                    view.loadDataWithBaseURL(null, errorPage("Secure connection failed: $reason", url), "text/html", "UTF-8", null)
+                    return
+                }
+                var responded = false
+                fun goBack() {
+                    if (responded) return
+                    responded = true
+                    handler.cancel()
+                    if (view.canGoBack()) view.goBack()
+                    else view.loadDataWithBaseURL(null, errorPage("Secure connection failed: $reason", url), "text/html", "UTF-8", null)
+                }
+                fun proceed() {
+                    if (responded) return
+                    responded = true
+                    handler.proceed()
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Secure connection warning")
+                    .setMessage(
+                        "Null couldn't verify the security certificate for this site.\n\n" +
+                            "$reason\n$url\n\n" +
+                            "Continue only if you trust this site — for example, an official " +
+                            "government portal whose certificate has a problem."
+                    )
+                    .setPositiveButton("Go Back") { _, _ -> goBack() }
+                    .setNegativeButton("Continue anyway") { _, _ -> proceed() }
+                    .setOnCancelListener { goBack() }
+                    .show()
             }
         }
 
@@ -632,7 +701,9 @@ class MainActivity : AppCompatActivity() {
                 isUserGesture: Boolean,
                 resultMsg: Message
             ): Boolean {
-                if (prefs.blockPopups) {
+                // Compat mode: payment/CAPTCHA helper windows must open
+                // (in a new in-app tab) even when pop-up blocking is on.
+                if (prefs.blockPopups && !prefs.chromeCompatEnabled) {
                     showToast("Pop-up blocked")
                     return false
                 }
@@ -696,9 +767,27 @@ class MainActivity : AppCompatActivity() {
                     fileChooserLauncher.launch(fileChooserParams.createIntent())
                     true
                 } catch (e: Exception) {
-                    filePathCallback = null
-                    showToast("Cannot open file picker")
-                    false
+                    // Fall back to a plain document picker (photos,
+                    // signatures, certificates for exam forms) instead of
+                    // leaving the page upload silently broken.
+                    try {
+                        val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = fileChooserParams.acceptTypes
+                                .firstOrNull { it.contains('/') } ?: "*/*"
+                            putExtra(
+                                Intent.EXTRA_ALLOW_MULTIPLE,
+                                fileChooserParams.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                            )
+                        }
+                        fileChooserLauncher.launch(fallback)
+                        true
+                    } catch (e2: Exception) {
+                        filePathCallback = null
+                        callback.onReceiveValue(null)
+                        showToast("Cannot open file picker")
+                        false
+                    }
                 }
             }
 
@@ -728,7 +817,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            handleDownload(url, userAgent, contentDisposition, mimeType)
+            handleDownload(url, userAgent, contentDisposition, mimeType, wv)
         })
 
         return wv
@@ -739,6 +828,7 @@ class MainActivity : AppCompatActivity() {
             wv.stopLoading()
             wv.loadUrl("about:blank")
             wv.removeJavascriptInterface(PasswordTools.BRIDGE_NAME)
+            wv.removeJavascriptInterface(BLOB_BRIDGE)
             wv.webChromeClient = null
             wv.clearHistory()
             wv.removeAllViews()
@@ -755,9 +845,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUserAgent(existing: String): String {
-        // Keep the default UA for compatibility; just drop the "; wv" marker.
-        return existing.replace("; wv", "")
+        // Compat mode: full Chrome-for-Android UA (drop "; wv" and
+        // "Version/4.0 "). Off: keep the stock WebView UA untouched.
+        return if (prefs.chromeCompatEnabled) ChromeCompat.cleanUserAgent(existing) else existing
     }
+
+    private fun isPdfUrl(uri: Uri): Boolean =
+        uri.path?.lowercase()?.endsWith(".pdf") == true
 
     private fun applyForceDark(wv: WebView) {
         // Prefer algorithmic darkening on newer WebView versions; fall back to force dark.
@@ -882,13 +976,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun handleDownload(url: String, userAgent: String, contentDisposition: String?, mimeType: String?) {
+    private fun handleDownload(
+        url: String,
+        userAgent: String,
+        contentDisposition: String?,
+        mimeType: String?,
+        sourceView: WebView? = null
+    ) {
         try {
+            when (Uri.parse(url).scheme?.lowercase()) {
+                // Client-generated files (some admit cards/receipts): save
+                // via the page itself; DownloadManager can't fetch blobs.
+                "blob" -> {
+                    downloadBlob(sourceView ?: currentWebView(), url, mimeType)
+                    return
+                }
+                "data" -> {
+                    saveDataUrl(url, fallbackFilename(mimeType), mimeType)
+                    return
+                }
+                "http", "https" -> Unit
+                else -> {
+                    showToast("Can't download this file")
+                    return
+                }
+            }
             val request = DownloadManager.Request(Uri.parse(url))
-            val filename = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val filename = sanitizeFilename(URLUtil.guessFileName(url, contentDisposition, mimeType))
             val cookies = CookieManager.getInstance().getCookie(url)
-            request.addRequestHeader("User-Agent", userAgent)
+            if (userAgent.isNotBlank()) request.addRequestHeader("User-Agent", userAgent)
             if (!cookies.isNullOrBlank()) request.addRequestHeader("Cookie", cookies)
+            // Many govt portals reject downloads without the originating page.
+            val referer = sourceView?.url
+            if (!referer.isNullOrBlank() && referer.startsWith("http")) {
+                request.addRequestHeader("Referer", referer)
+            }
             request.setMimeType(mimeType ?: guessMimeType(filename))
             request.setTitle(filename)
             request.setDescription("Downloading in Null")
@@ -903,6 +1025,88 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Save a `blob:` URL by fetching it inside its own page and posting the bytes back. */
+    private fun downloadBlob(wv: WebView?, blobUrl: String, mimeType: String?) {
+        val target = wv ?: currentWebView()
+        if (target == null) {
+            showToast("Download failed: page unavailable")
+            return
+        }
+        val filename = fallbackFilename(mimeType)
+        val js = """
+            (function(){ try {
+              fetch(${JSONObject.quote(blobUrl)}).then(function(r){ return r.blob(); }).then(function(b){
+                var fr = new FileReader();
+                fr.onload = function(){ try { window.$BLOB_BRIDGE.save(fr.result, ${JSONObject.quote(filename)}, b.type || ${JSONObject.quote(mimeType ?: "application/octet-stream")}); } catch(e){} };
+                fr.readAsDataURL(b);
+              }).catch(function(){});
+            } catch(e){} })();
+        """.trimIndent()
+        try {
+            target.evaluateJavascript(js, null)
+            showToast("Preparing download: $filename")
+        } catch (_: Exception) {
+            showToast("Download failed")
+        }
+    }
+
+    private fun saveDataUrl(dataUrl: String, filename: String, mimeType: String?) {
+        try {
+            val comma = dataUrl.indexOf(',')
+            if (comma < 0) {
+                showToast("Download failed")
+                return
+            }
+            val header = dataUrl.substring(0, comma)
+            val payload = dataUrl.substring(comma + 1)
+            val bytes = if (header.contains(";base64", ignoreCase = true)) {
+                Base64.decode(payload, Base64.DEFAULT)
+            } else {
+                Uri.decode(payload).toByteArray(Charsets.UTF_8)
+            }
+            val mime = mimeType
+                ?: header.removePrefix("data:").substringBefore(';').takeIf { it.isNotBlank() }
+                ?: "application/octet-stream"
+            saveDownloadBytes(bytes, sanitizeFilename(filename), mime)
+        } catch (e: Exception) {
+            showToast("Download failed: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    private fun saveDownloadBytes(bytes: ByteArray, filename: String, mime: String) {
+        try {
+            var recordId = -System.currentTimeMillis()
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, filename)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("could not create file")
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                recordId = uri.lastPathSegment?.toLongOrNull() ?: recordId
+            } else {
+                val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                File(dir, filename).writeBytes(bytes)
+            }
+            prefs.addDownload(DownloadRecord(recordId, filename, "blob:$filename", System.currentTimeMillis()))
+            showToast("Saved to Downloads: $filename")
+        } catch (e: Exception) {
+            showToast("Download failed: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    private fun sanitizeFilename(name: String): String {
+        val safe = name.replace(Regex("[/\\\\]"), "_").trim().trimStart('.')
+        return if (safe.isBlank()) "download" else safe.take(180)
+    }
+
+    private fun fallbackFilename(mimeType: String?): String {
+        val ext = mimeType?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) } ?: "bin"
+        return "download.$ext"
+    }
+
     private fun guessMimeType(filename: String): String {
         val ext = filename.substringAfterLast('.', "").lowercase()
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
@@ -914,6 +1118,14 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onLoginSubmit(data: String) {
             runOnUiThread { handleLoginSubmit(wv, data) }
+        }
+    }
+
+    /** Receives blob/data file bytes fetched in-page (see downloadBlob). */
+    inner class BlobDownloadBridge {
+        @JavascriptInterface
+        fun save(dataUrl: String, filename: String, mime: String) {
+            runOnUiThread { saveDataUrl(dataUrl, filename, mime) }
         }
     }
 
@@ -1351,6 +1563,10 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
 
     override fun onPause() {
         super.onPause()
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+        }
         currentWebView()?.onPause()
     }
 
@@ -1371,6 +1587,7 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
 
     companion object {
         const val EXTRA_NUKE = "extra_nuke"
+        const val BLOB_BRIDGE = "NullBlobDownload"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     }
