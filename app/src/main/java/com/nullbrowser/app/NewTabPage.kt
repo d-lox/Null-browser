@@ -9,7 +9,8 @@ object NewTabPage {
     ): String {
         val hasBg = !backgroundDataUri.isNullOrBlank()
         val bodyBackground = if (hasBg) {
-            "background: linear-gradient(rgba(0,0,0,0.50), rgba(0,0,0,0.72)), url('$backgroundDataUri') center / cover no-repeat fixed;"
+            // Show the wallpaper as-is (no dark gradient over it).
+            "background: url('$backgroundDataUri') center / cover no-repeat fixed;"
         } else {
             "background: ${if (isDark) "#121212" else "#F5F5F5"};"
         }

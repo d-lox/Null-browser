@@ -34,6 +34,10 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_NT_BG, "") ?: ""
         set(value) = sp.edit().putString(KEY_NT_BG, value).apply()
 
+    var wallpaperPath: String
+        get() = sp.getString(KEY_WALLPAPER, "") ?: ""
+        set(value) = sp.edit().putString(KEY_WALLPAPER, value).apply()
+
     var blockPopups: Boolean
         get() = sp.getBoolean(KEY_BLOCK_POPUPS, true)
         set(value) = sp.edit().putBoolean(KEY_BLOCK_POPUPS, value).apply()
@@ -154,10 +158,16 @@ class Prefs(context: Context) {
     }
 
     fun savePassword(entry: SavedPassword): Boolean {
-        val list = getSavedPasswords()
-            .filterNot { it.site.equals(entry.site, true) && it.username == entry.username }
-            .toMutableList()
-        list.add(0, entry)
+        val list = getSavedPasswords().toMutableList()
+        val index = list.indexOfFirst {
+            it.site.equals(entry.site, true) && it.username == entry.username
+        }
+        if (index >= 0) {
+            // Same site + username: update the existing entry.
+            list[index] = entry
+        } else {
+            list.add(0, entry)
+        }
         return saveSavedPasswords(list.take(200))
     }
 
@@ -225,6 +235,7 @@ class Prefs(context: Context) {
         private const val KEY_BAR_BOTTOM = "bar_at_bottom"
         private const val KEY_ACCENT = "accent_hex"
         private const val KEY_NT_BG = "new_tab_background"
+        private const val KEY_WALLPAPER = "wallpaper_path"
         private const val KEY_SHORTCUTS = "home_shortcuts"
         private const val KEY_BLOCK_POPUPS = "block_popups"
         private const val KEY_DESKTOP = "desktop_mode"

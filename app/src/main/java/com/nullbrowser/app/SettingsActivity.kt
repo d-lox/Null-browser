@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
-import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageButton
@@ -26,6 +25,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private val pickBackground = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) saveBackground(uri)
+    }
+
+    private val pickWallpaper = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) saveWallpaper(uri)
     }
 
     private val pickVpnConfig = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -47,6 +50,7 @@ class SettingsActivity : AppCompatActivity() {
         onRow(R.id.rowDark) { prefs.forceDark = !prefs.forceDark; refresh() }
         onRow(R.id.rowBarPosition) { pickBarPosition() }
         onRow(R.id.rowBackground) { pickBackgroundDialog() }
+        onRow(R.id.rowWallpaper) { pickWallpaperDialog() }
         onRow(R.id.rowShortcuts) { editShortcuts() }
         onRow(R.id.rowSearchEngine) { pickSearchEngine() }
         onRow(R.id.rowShield) { prefs.shieldEnabled = !prefs.shieldEnabled; refresh() }
@@ -84,6 +88,7 @@ class SettingsActivity : AppCompatActivity() {
         setValue(R.id.valueDark, onOff(prefs.forceDark))
         setValue(R.id.valueBarPosition, if (prefs.searchBarAtBottom) "Bottom" else "Top")
         setValue(R.id.valueBackground, if (prefs.newTabBackground.isEmpty()) "Default" else "Custom image")
+        setValue(R.id.valueWallpaper, if (prefs.wallpaperPath.isEmpty()) "Default" else "Custom image")
         setValue(R.id.valueShortcuts, "${prefs.getShortcuts().size} shortcuts")
         setValue(R.id.valueSearchEngine, SearchEngines.nameOf(prefs.searchEngineId))
         setValue(R.id.valueShield, onOff(prefs.shieldEnabled))
@@ -158,17 +163,38 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun saveBackground(uri: Uri) {
-        try {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+        if (saveImageFile(uri, "nt_background.jpg")) {
+            prefs.newTabBackground = File(filesDir, "nt_background.jpg").absolutePath
+            refresh()
+            Toast.makeText(this, "Background saved", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun saveWallpaper(uri: Uri) {
+        if (saveImageFile(uri, "nt_wallpaper.jpg")) {
+            prefs.wallpaperPath = File(filesDir, "nt_wallpaper.jpg").absolutePath
+            refresh()
+            Toast.makeText(this, "Wallpaper saved", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * Decode an image Uri and downscale it to a file in filesDir.
+     * Returns false (with a toast) if the image can't be loaded.
+     */
+    private fun saveImageFile(uri: Uri, fileName: String): Boolean {
+        return try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return false
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
             var sample = 1
             val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
             while (maxDim / sample > 1400) sample *= 2
 
             val options = BitmapFactory.Options().apply { inSampleSize = sample }
-            var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return
+            var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return false
             val scale = 1400f / maxOf(bitmap.width, bitmap.height)
             if (scale < 1f) {
                 bitmap = Bitmap.createScaledBitmap(
@@ -178,14 +204,29 @@ class SettingsActivity : AppCompatActivity() {
                     true
                 )
             }
-            val file = File(filesDir, "nt_background.jpg")
+            val file = File(filesDir, fileName)
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-            prefs.newTabBackground = file.absolutePath
-            refresh()
-            Toast.makeText(this, "Background saved", Toast.LENGTH_SHORT).show()
+            true
         } catch (e: Exception) {
             Toast.makeText(this, "Could not load image", Toast.LENGTH_SHORT).show()
+            false
         }
+    }
+
+    private fun pickWallpaperDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Wallpaper")
+            .setItems(arrayOf("Pick image from gallery", "Remove")) { _, which ->
+                when (which) {
+                    0 -> pickWallpaper.launch("image/*")
+                    1 -> {
+                        prefs.wallpaperPath = ""
+                        runCatching { File(filesDir, "nt_wallpaper.jpg").delete() }
+                        refresh()
+                    }
+                }
+            }
+            .show()
     }
 
     // ---------- Home shortcuts ----------
@@ -429,7 +470,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun showPasswordOptions(entry: SavedPassword) {
         AlertDialog.Builder(this)
             .setTitle(entry.site)
-            .setMessage("Username: ${entry.username.ifBlank { "(none)" }}\nPassword: ${entry.password}")
+            .setMessage("Username: " + (if (entry.username.isBlank()) "(none)" else entry.username) + "\nPassword: " + "•".repeat(entry.password.length.coerceIn(1, 12)))
             .setPositiveButton("Copy password") { _, _ -> copyText("password", entry.password) }
             .setNeutralButton("Copy user") { _, _ ->
                 if (entry.username.isBlank()) toast("No username saved")
@@ -444,33 +485,13 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun promptAddPassword() {
-        val density = resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(8), dp(24), 0)
-        }
-        val siteInput = EditText(this).apply {
-            hint = "Website (example.com)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setSingleLine(true)
-        }
-        val userInput = EditText(this).apply {
-            hint = "Username or email"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            setSingleLine(true)
-        }
-        val passInput = EditText(this).apply {
-            hint = "Password"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true)
-        }
-        container.addView(siteInput)
-        container.addView(userInput)
-        container.addView(passInput)
+        val dialogView = layoutInflater.inflate(R.layout.dialog_add_password, null)
+        val siteInput = dialogView.findViewById<EditText>(R.id.pwSite)
+        val userInput = dialogView.findViewById<EditText>(R.id.pwUser)
+        val passInput = dialogView.findViewById<EditText>(R.id.pwPass)
         AlertDialog.Builder(this)
             .setTitle("Add password")
-            .setView(container)
+            .setView(dialogView)
             .setPositiveButton("Save") { _, _ ->
                 val site = PasswordTools.normalizeSite(siteInput.text.toString())
                 val user = userInput.text.toString().trim()

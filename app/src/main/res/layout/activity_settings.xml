@@ -65,6 +65,11 @@
                 <TextView android:id="@+id/valueBackground" style="@style/SettingsRowValue" />
             </LinearLayout>
 
+            <LinearLayout android:id="@+id/rowWallpaper" style="@style/SettingsRow">
+                <TextView style="@style/SettingsRowLabel" android:text="Wallpaper" />
+                <TextView android:id="@+id/valueWallpaper" style="@style/SettingsRowValue" />
+            </LinearLayout>
+
             <LinearLayout android:id="@+id/rowShortcuts" style="@style/SettingsRow">
                 <TextView style="@style/SettingsRowLabel" android:text="Home shortcuts" />
                 <TextView android:id="@+id/valueShortcuts" style="@style/SettingsRowValue" />

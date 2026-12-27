@@ -12,9 +12,11 @@ A minimal, anti-bloat Android browser (Kotlin + built-in Android WebView).
 - Simple Reader Mode (JS-based clean view)
 - Lightweight tabs, local bookmarks/history (no cloud)
 - **Secret tabs** (private): no history saved, no form data saved, cleared on close
+- Tabs list groups normal tabs and secret tabs under their own section headers; secret tab rows have a distinct background, so normal tabs and secret tabs are clearly distinguishable
 - DownloadManager support, external intent handling, file upload, fullscreen video
 - **Downloads list** (3-dot menu → Downloads and Settings → Downloads): status, tap to open, clear list
 - **Saved passwords** (Settings → Saved passwords): save prompt on login, best-effort autofill, manually add/copy/delete. Passwords are encrypted with an AES-GCM key in the Android Keystore and never synced.
+- **Wallpaper** (Settings → Wallpaper): pick an image from the gallery; it is used as the browser background and on the home (new tab) screen, and is shown as-is (no dark overlay)
 - **Gestures**: swipe right from the left edge to go back, swipe left from the right edge to go forward, swipe left/right on the tab counter to switch tabs
 - Single search/address bar (the home page no longer has a duplicate search box)
 - **Chrome Compatibility Mode** (Settings → Browsing, **default ON**) so strict portals — Indian government/exam sites (e.g. NTA/NEET forms), payment gateways, and PDF downloads — stop rejecting Null as an in-app WebView:

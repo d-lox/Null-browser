@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -65,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var blocker: Blocker
 
     private lateinit var browserContainer: LinearLayout
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webViewContainer: FrameLayout
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var progressBar: ProgressBar
@@ -111,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         setupUi()
         setupBackHandler()
+        applyWallpaperBackground()
 
         lastForceDark = prefs.forceDark
         lastDesktopMode = prefs.desktopMode
@@ -140,6 +144,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        rootContainer = findViewById(R.id.rootContainer)
         browserContainer = findViewById(R.id.browserContainer)
         webViewContainer = findViewById(R.id.webViewContainer)
         swipeRefresh = findViewById(R.id.swipeRefresh)
@@ -939,7 +944,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun backgroundDataUri(): String? {
-        val path = prefs.newTabBackground
+        val path = prefs.wallpaperPath.ifBlank { prefs.newTabBackground }
         if (path.isBlank()) return null
         return try {
             val file = File(path)
@@ -947,6 +952,26 @@ class MainActivity : AppCompatActivity() {
             "data:image/jpeg;base64," + Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** Apply the chosen wallpaper as the app background (the home screen area). */
+    private fun applyWallpaperBackground() {
+        val path = prefs.wallpaperPath
+        if (path.isBlank()) {
+            // Remove the wallpaper background if one was set.
+            if (rootContainer.background is BitmapDrawable) {
+                rootContainer.background = null
+            }
+            return
+        }
+        try {
+            val file = File(path)
+            if (!file.exists()) return
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+            if (bitmap == null) return
+            rootContainer.background = BitmapDrawable(resources, bitmap)
+        } catch (_: Exception) {
         }
     }
 
@@ -1327,6 +1352,14 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
         val view = layoutInflater.inflate(R.layout.dialog_tabs, null)
         val container = view.findViewById<LinearLayout>(R.id.tabsContainer)
         view.findViewById<TextView>(R.id.tabsTitle).text = "Tabs (${tabs.size})"
+        // Normal tabs and secret tabs get their own section headers so they
+        // are clearly distinguishable.
+        val hasNormal = tabs.any { !it.isSecret }
+        val hasSecret = tabs.any { it.isSecret }
+        view.findViewById<TextView>(R.id.tabsSectionNormal).visibility =
+            if (hasNormal) View.VISIBLE else View.GONE
+        view.findViewById<TextView>(R.id.tabsSectionSecret).visibility =
+            if (hasSecret) View.VISIBLE else View.GONE
         view.findViewById<TextView>(R.id.tabsNew).setOnClickListener {
             sheet.dismiss()
             openNewTab(secret = false)
@@ -1335,25 +1368,42 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
             sheet.dismiss()
             openNewTab(secret = true)
         }
-        tabs.forEachIndexed { index, tab ->
-            val row = layoutInflater.inflate(R.layout.item_tab_row, container, false)
-            row.findViewById<ImageView>(R.id.tabIcon)
-                .setImageResource(if (tab.isSecret) R.drawable.ic_incognito else R.drawable.ic_tab)
-            row.findViewById<TextView>(R.id.tabTitle).text = tab.title.ifBlank { tab.url }
-            row.findViewById<TextView>(R.id.tabUrl).text =
-                if (tab.isSecret) "Secret tab" else tab.url
-            row.findViewById<ImageView>(R.id.tabClose).setOnClickListener {
-                sheet.dismiss()
-                closeTab(index)
-            }
-            row.setOnClickListener {
-                sheet.dismiss()
-                switchToTab(index)
-            }
-            container.addView(row)
+        // Normal tabs first, then secret tabs.
+        for (index in tabs.indices) {
+            if (!tabs[index].isSecret) addTabRow(container, index, tabs[index], sheet)
+        }
+        for (index in tabs.indices) {
+            if (tabs[index].isSecret) addTabRow(container, index, tabs[index], sheet)
         }
         sheet.setContentView(view)
         sheet.show()
+    }
+
+    private fun addTabRow(
+        container: LinearLayout,
+        index: Int,
+        tab: Tab,
+        sheet: BottomSheetDialog
+    ) {
+        val row = layoutInflater.inflate(R.layout.item_tab_row, container, false)
+        row.findViewById<ImageView>(R.id.tabIcon)
+            .setImageResource(if (tab.isSecret) R.drawable.ic_incognito else R.drawable.ic_tab)
+        row.findViewById<TextView>(R.id.tabTitle).text = tab.title.ifBlank { tab.url }
+        row.findViewById<TextView>(R.id.tabUrl).text =
+            if (tab.isSecret) "Secret tab" else tab.url
+        if (tab.isSecret) {
+            // Distinct background so secret tabs are visually separate.
+            row.setBackgroundResource(R.drawable.tab_row_secret_bg)
+        }
+        row.findViewById<ImageView>(R.id.tabClose).setOnClickListener {
+            sheet.dismiss()
+            closeTab(index)
+        }
+        row.setOnClickListener {
+            sheet.dismiss()
+            switchToTab(index)
+        }
+        container.addView(row)
     }
 
     private fun closeSecretTabs() {
@@ -1576,6 +1626,7 @@ p{color:#bbb;line-height:1.5;word-wrap:break-word;}
         applyBarPosition()
         applyAccent()
         applyTorProxy()
+        applyWallpaperBackground()
         currentWebView()?.onResume()
     }
 
